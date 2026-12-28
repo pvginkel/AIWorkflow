@@ -86,51 +86,81 @@ def _pytest(lines: list[str], red: bool) -> list[Summary]:
         m = PYTEST_LINE_RE.match(ln)
         if not m:
             continue
-        counts: dict[str, int] = {}
-        for n, word in PYTEST_COUNT_RE.findall(m.group("counts")):
-            word = "errors" if word == "error" else word
-            counts[word] = counts.get(word, 0) + int(n)
-        region = lines[start:i]
+        counts = _pytest_counts(m.group("counts"))
+        names = _pytest_names(lines[start:i])
         start = i + 1
-        failed: dict[str, None] = {}
-        flaky: dict[str, None] = {}
-        not_rerun: set[str] = set()
-        reruns: dict[str, int] = {}
-        for r in region:
-            if (f := PYTEST_FLAKY_RE.match(r)):
-                flaky[f.group("name")] = None
-                continue
-            if (f := PYTEST_NOT_RERUN_RE.match(r)):
-                not_rerun.add(f.group("name"))
-                failed[f.group("name")] = None
-                continue
-            for rx in PYTEST_RERUN_RES:
-                if (f := rx.match(r)):
-                    reruns[f.group("name")] = reruns.get(f.group("name"), 0) + 1
-                    break
-            else:
-                for rx in PYTEST_FAIL_RES:
-                    if (f := rx.match(r)):
-                        failed[f.group("name")] = None
-                        break
-        for name in flaky:
-            failed.pop(name, None)
-        total_reruns = counts.get("rerun", 0)
-        retries = max(reruns.values()) if reruns else None
-        every = [n for n in failed if n not in not_rerun]
-        if retries is None and total_reruns and every and not flaky:
-            # Every rerun went to a test that failed every attempt: they took one count each.
-            retries = total_reruns // len(every) if total_reruns % len(every) == 0 else None
-        failures = [{"test": n, "flaky": False,
-                     "attempts": 1 if n in not_rerun else reruns[n] + 1 if n in reruns
-                     else retries + 1 if retries else 1} for n in failed]
-        failures += [{"test": n, "flaky": True,
-                      "attempts": reruns[n] + 1 if n in reruns else 2} for n in flaky]
+        retries = _pytest_retries(counts, names)
         tests = sum(counts.get(k, 0) for k in ("passed", "failed", "errors", "skipped",
                                                "xfailed", "xpassed"))
-        bad = counts.get("failed", 0) + counts.get("errors", 0) > 0 or bool(flaky and red)
-        out.append(Summary("pytest", i, tests, bad, failures, retries))
+        bad = counts.get("failed", 0) + counts.get("errors", 0) > 0 or bool(names.flaky and red)
+        out.append(Summary("pytest", i, tests, bad, _pytest_failures(names, retries), retries))
     return out
+
+
+def _pytest_counts(text: str) -> dict[str, int]:
+    """The counts of pytest's last line, by their word."""
+    counts: dict[str, int] = {}
+    for n, word in PYTEST_COUNT_RE.findall(text):
+        word = "errors" if word == "error" else word
+        counts[word] = counts.get(word, 0) + int(n)
+    return counts
+
+
+@dataclass
+class _PytestNames:
+    """The tests that the lines before a pytest summary name: those that failed, those that a
+    later attempt passed, the failed ones never run again, and the reruns of each."""
+
+    failed: dict[str, None]
+    flaky: dict[str, None]
+    not_rerun: set[str]
+    reruns: dict[str, int]
+
+
+def _pytest_names(region: list[str]) -> _PytestNames:
+    got = _PytestNames({}, {}, set(), {})
+    for r in region:
+        if (f := PYTEST_FLAKY_RE.match(r)):
+            got.flaky[f.group("name")] = None
+        elif (f := PYTEST_NOT_RERUN_RE.match(r)):
+            got.not_rerun.add(f.group("name"))
+            got.failed[f.group("name")] = None
+        elif (f := _first_match(PYTEST_RERUN_RES, r)):
+            got.reruns[f.group("name")] = got.reruns.get(f.group("name"), 0) + 1
+        elif (f := _first_match(PYTEST_FAIL_RES, r)):
+            got.failed[f.group("name")] = None
+    for name in got.flaky:
+        got.failed.pop(name, None)
+    return got
+
+
+def _first_match(patterns: list[re.Pattern], text: str) -> re.Match | None:
+    for rx in patterns:
+        if (m := rx.match(text)):
+            return m
+    return None
+
+
+def _pytest_retries(counts: dict[str, int], names: _PytestNames) -> int | None:
+    """The most retries the output shows a test taking; None where it does not say."""
+    if names.reruns:
+        return max(names.reruns.values())
+    total_reruns = counts.get("rerun", 0)
+    every = [n for n in names.failed if n not in names.not_rerun]
+    if total_reruns and every and not names.flaky:
+        # Every rerun went to a test that failed every attempt: they took one count each.
+        return total_reruns // len(every) if total_reruns % len(every) == 0 else None
+    return None
+
+
+def _pytest_failures(names: _PytestNames, retries: int | None) -> list[dict]:
+    """The failed tests and then the flaky ones, each with the attempts it took."""
+    reruns = names.reruns
+    failures = [{"test": n, "flaky": False,
+                 "attempts": 1 if n in names.not_rerun else reruns[n] + 1 if n in reruns
+                 else retries + 1 if retries else 1} for n in names.failed]
+    return failures + [{"test": n, "flaky": True,
+                        "attempts": reruns[n] + 1 if n in reruns else 2} for n in names.flaky]
 
 
 def _pw_name(file: str, title: str) -> str:

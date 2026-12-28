@@ -92,17 +92,23 @@ class Records:
         self._digs: dict[str, str] = {}             # key -> its row's digest, as _up meets it
         self._finds: dict = {}
         self._numbers: dict[str, dict] = {}         # spec repo -> (number, letter) -> slice
+        self._folders: dict[str, dict[str, str]] = {}
+        self._take_chunks(cached or {}, self._take_files(files))
+        for key, sl in self.slices.items():
+            for sid in sl.sessions():
+                self._by_session.setdefault(sid, []).append(key)
+            self._folders.setdefault(sl.spec, {})[sl.folder] = key
+
+    def _take_files(self, files: dict) -> dict[str, list[str]]:
+        """Every records file handed to its slice, or kept as a spec repo's groups or a project's
+        rules. Gives the files whose contents their slice's chunk holds, by the slice."""
         lazy: dict[str, list[str]] = {}
         for rel in sorted(files):
             red = files[rel][3]
             if red is None:
                 continue
-            parts = rel.split("/")
             if red == 0 or red.get("t") in ("state", "slice", "gate", "sweep"):
-                sl = self.slices.get(f"{parts[1]}/{parts[2]}")
-                if sl is None:
-                    sl = self.slices[f"{parts[1]}/{parts[2]}"] = _Slice(parts[1], parts[2])
-                    sl.data_dir = data_dir
+                sl = self._slice_of(rel)
                 sl.sig.append([rel, *files[rel][:3]])
                 if red != 0:
                     sl.take(rel, red)
@@ -112,28 +118,39 @@ class Records:
                 self.group_files[red["spec_repo"]] = red
             elif red.get("t") == "project":
                 self.project_rules[red.get("repo") or Path(rel).stem] = red["rules"]
+        return lazy
+
+    def _slice_of(self, rel: str) -> _Slice:
+        """The slice that a records file is of, made at its first one."""
+        _, spec, folder, *_ = rel.split("/")
+        sl = self.slices.get(f"{spec}/{folder}")
+        if sl is None:
+            sl = self.slices[f"{spec}/{folder}"] = _Slice(spec, folder)
+            sl.data_dir = self.data_dir
+        return sl
+
+    def _take_chunks(self, cached: dict, lazy: dict[str, list[str]]) -> None:
+        """What the blob holds of each slice: its units, where no file of it changed, else the
+        contents of the files that did not."""
         for key, sl in self.slices.items():
-            prev = (cached or {}).get(key)
+            prev = cached.get(key)
             if prev is not None and prev[0] == sl.sig:
                 sl.use_cache(prev[1], prev[2])
             elif key in lazy:
-                # A slice whose files changed: the unchanged ones' contents from its old chunk,
-                # else from the data folder.
-                doc = labeller_index._decode_chunk(prev[2]) if prev is not None else None
-                held = doc.get("files") if isinstance(doc, dict) else None
-                held = held if isinstance(held, dict) else {}
-                for rel in lazy[key]:
-                    red = held.get(rel)
-                    red = red if isinstance(red, dict) else labeller_index._reduce(
-                        rel, data_dir / rel)
-                    if red is not None:
-                        sl.take(rel, red)
-        for key, sl in self.slices.items():
-            for sid in sl.sessions():
-                self._by_session.setdefault(sid, []).append(key)
-        self._folders: dict[str, dict[str, str]] = {}
-        for key, sl in self.slices.items():
-            self._folders.setdefault(sl.spec, {})[sl.folder] = key
+                self._take_unchanged(sl, lazy[key], prev)
+
+    def _take_unchanged(self, sl: _Slice, rels: list[str], prev: tuple | None) -> None:
+        """A slice whose files changed: the unchanged ones' contents from its old chunk, else from
+        the data folder."""
+        doc = labeller_index._decode_chunk(prev[2]) if prev is not None else None
+        held = doc.get("files") if isinstance(doc, dict) else None
+        held = held if isinstance(held, dict) else {}
+        for rel in rels:
+            red = held.get(rel)
+            red = red if isinstance(red, dict) else labeller_index._reduce(
+                rel, self.data_dir / rel)
+            if red is not None:
+                sl.take(rel, red)
 
     # -- loading
 
@@ -337,26 +354,11 @@ class Records:
             return self._cache["groups"]
         out, group_of = [], {}
         for spec in sorted(self.group_files):
-            gf = self.group_files[spec]
-            for p in gf.get("projects") or []:
-                listed = []
-                for ref in p.get("slices") or []:
-                    key = self._find(spec, ref)
-                    listed.append(key.split("/", 1)[1] if key else str(ref).rstrip("/")
-                                  .rsplit("/", 1)[-1])
-                if not listed:
+            for p in self.group_files[spec].get("projects") or []:
+                grp = self._project_group(spec, p, group_of)
+                if grp is None:
                     continue
-                members = []
-                for ref in p.get("slices") or []:
-                    key = self._find(spec, ref)
-                    if key and key not in group_of and self.adopted(key):
-                        members.append(key)
-                if not members:
-                    continue
-                grp = {"key": f"{spec}/{min(listed)}", "spec_repo": spec,
-                       "name": p.get("name") or min(listed), "summary": p.get("summary"),
-                       "slices": members}
-                for key in members:
+                for key in grp["slices"]:
                     group_of[key] = grp["key"]
                 out.append(grp)
             for folder, key in sorted(self._folders.get(spec, {}).items()):
@@ -370,6 +372,19 @@ class Records:
         self._cache["groups"] = out
         self._cache["group_of"] = group_of
         return out
+
+    def _project_group(self, spec: str, p: dict, group_of: dict[str, str]) -> dict | None:
+        """One project of a groups file as a group: the adopted slices it lists that no group
+        before it has; None where that leaves none."""
+        refs = p.get("slices") or []
+        found = [self._find(spec, ref) for ref in refs]
+        members = [key for key in found if key and key not in group_of and self.adopted(key)]
+        if not members:
+            return None
+        lowest = min(key.split("/", 1)[1] if key else str(ref).rstrip("/").rsplit("/", 1)[-1]
+                     for ref, key in zip(refs, found, strict=True))
+        return {"key": f"{spec}/{lowest}", "spec_repo": spec, "name": p.get("name") or lowest,
+                "summary": p.get("summary"), "slices": members}
 
     def group_of(self, slice_key: str) -> str | None:
         self.groups()
@@ -471,77 +486,7 @@ class Records:
         unit after an `@`: `@plan`, `@run`, `@close-out`, R3's `@run.P<id>`, or R5's
         `@triage`, R5 listing every slice the session filed, `<SpecRepo>/<folder>`, the one
         it is tied to first."""
-        named: list[str] = []
-        spec = spec_of_cwd(facts.get("cwd"))
-        entry = facts.get("entrypoint")
-
-        def hit(ref_spec: str | None, ref: str | None) -> tuple[str, str] | None:
-            ref = (ref or "").strip()
-            ref = NAME_SAFE_RE.sub("", ref.split()[0].strip(".,;:'\"`").rstrip("/")
-                                   .rsplit("/", 1)[-1]) if ref else ""
-            if not ref_spec or not ref:
-                return None
-            name = f"{ref_spec}/{ref}"
-            if name not in named:
-                named.append(name)
-            key = self._find(ref_spec, ref)
-            return (name, key) if key and self.adopted(key) else None
-
-        def in_text(text: str) -> tuple[str, str] | None:
-            for m in FOLDER_RE.finditer(text or ""):
-                sp = m.group(1) or spec
-                if sp in self._folders and m.group(2) in self._folders[sp]:
-                    return hit(sp, m.group(2))
-            return None
-
-        def took(found: tuple[str, str], unit: str) -> list[str]:
-            named[named.index(found[0])] = f"{found[0]}@{unit}"
-            return named
-
-        if entry in ("cli", None):
-            fc = facts.get("first_cmd")
-            if fc and str(fc[0]).split(":")[-1] in ("plan-slice", "run-slice"):
-                found = hit(spec, fc[1] if len(fc) > 1 else "")
-                if found:
-                    return took(found, str(fc[0]).split(":")[-1].removesuffix("-slice"))
-            for loop, _verb, args in sorted(facts.get("loops") or [],
-                                            key=lambda x: x[0] != "run_loop"):
-                found = in_text(args)
-                if found:
-                    return took(found, "plan" if loop == "plan_loop" else "run")
-            co = [c for c in facts.get("cmds") or [] if str(c[0]).split(":")[-1] == "close-out"]
-            fp = facts.get("first_prompt") or ""
-            found = None
-            if co:
-                found = hit(spec, co[0][1] if len(co[0]) > 1 else "")
-            elif fp and CLOSE_OUT_RE.search(fp[:400]):
-                found = in_text(fp)
-                if found is None:
-                    m = SLICE_NO_RE.search(fp) or CLOSE_OUT_CMD_RE.match(fp)
-                    found = hit(spec, m.group(1)) if m else None
-            if found:
-                return took(found, "close-out")
-            if TRIAGE_SESSIONS and facts.get("commits"):
-                filed = self._r5(facts["commits"])
-                if filed:
-                    for key in (filed[0], *filed[1]):
-                        name = f"{self.slices[key].spec}/{self.slices[key].folder}"
-                        if name not in named:
-                            named.append(name)
-                    first = self.slices[filed[0]]
-                    return took((f"{first.spec}/{first.folder}", filed[0]), "triage")
-        elif entry == "sdk-cli" and facts.get("first_prompt"):
-            fp = facts["first_prompt"]
-            for rx, stage, _role in R3_ROLES:
-                m = rx.search(fp[:400])
-                if m:
-                    found = in_text(fp)
-                    if found:
-                        phase = next((g for g in m.groups() if g), None) if m.groups() else None
-                        phase = NAME_SAFE_RE.sub("", phase or "")
-                        return took(found, f"{stage}.P{phase}" if phase else stage)
-                    break
-        return named
+        return _Adoption(self, facts).named()
 
     def _filings(self) -> list[tuple[str, float, str]]:
         """(needle, author time, slice key) of every adopted slice whose filing commit the seed
@@ -706,6 +651,112 @@ class Records:
         adds the context's)."""
         text = f"{STAMP_FORMAT}:{_digest(self.stamp_inputs(tie, context))}"
         return f"{text}:{','.join(tie.named)}" if tie.named else text
+
+
+class _Adoption:
+    """The adoption rules R2 to R5 on what one main transcript's own content holds. Each rule gives
+    the name that took the transcript with the unit it is tied to, or None, and `names` has every
+    name that one tried."""
+
+    def __init__(self, records: Records, facts: dict):
+        self.records, self.facts = records, facts
+        self.spec = spec_of_cwd(facts.get("cwd"))
+        self.names: list[str] = []
+
+    def named(self) -> list[str]:
+        """Every name tried, up to the rule that took the transcript, whose name carries its
+        unit."""
+        entry = self.facts.get("entrypoint")
+        rules = ()
+        if entry in ("cli", None):
+            rules = (self._by_command, self._by_loop, self._by_close_out, self._by_filing)
+        elif entry == "sdk-cli" and self.facts.get("first_prompt"):
+            rules = (self._by_prompt,)
+        took = next((t for rule in rules if (t := rule()) is not None), None)
+        if took is not None:
+            name, unit = took
+            self.names[self.names.index(name)] = f"{name}@{unit}"
+        return self.names
+
+    def _hit(self, ref_spec: str | None, ref: str | None) -> str | None:
+        """The slice a rule tried, by the name it was given, which `names` keeps; None where it is
+        no adopted one."""
+        ref = (ref or "").strip()
+        ref = NAME_SAFE_RE.sub("", ref.split()[0].strip(".,;:'\"`").rstrip("/")
+                               .rsplit("/", 1)[-1]) if ref else ""
+        if not ref_spec or not ref:
+            return None
+        name = f"{ref_spec}/{ref}"
+        if name not in self.names:
+            self.names.append(name)
+        key = self.records._find(ref_spec, ref)
+        return name if key and self.records.adopted(key) else None
+
+    def _in_text(self, text: str) -> str | None:
+        """The first slice folder of the records that a text names, where it is adopted."""
+        folders = self.records._folders
+        for m in FOLDER_RE.finditer(text or ""):
+            sp = m.group(1) or self.spec
+            if sp in folders and m.group(2) in folders[sp]:
+                return self._hit(sp, m.group(2))
+        return None
+
+    def _by_command(self) -> tuple[str, str] | None:
+        """R2 on the first prompt's command, `/plan-slice` or `/run-slice`."""
+        cmd = self.facts.get("first_cmd")
+        verb = str(cmd[0]).split(":")[-1] if cmd else None
+        if verb not in ("plan-slice", "run-slice"):
+            return None
+        name = self._hit(self.spec, cmd[1] if len(cmd) > 1 else "")
+        return (name, verb.removesuffix("-slice")) if name else None
+
+    def _by_loop(self) -> tuple[str, str] | None:
+        """R2 on the runs of a slice loop, the run loop's before the plan loop's."""
+        for loop, _verb, args in sorted(self.facts.get("loops") or [],
+                                        key=lambda x: x[0] != "run_loop"):
+            name = self._in_text(args)
+            if name:
+                return name, "plan" if loop == "plan_loop" else "run"
+        return None
+
+    def _by_close_out(self) -> tuple[str, str] | None:
+        """R4: a close-out command, else a first prompt about a close-out."""
+        cmds = [c for c in self.facts.get("cmds") or [] if str(c[0]).split(":")[-1] == "close-out"]
+        prompt = self.facts.get("first_prompt") or ""
+        name = None
+        if cmds:
+            name = self._hit(self.spec, cmds[0][1] if len(cmds[0]) > 1 else "")
+        elif prompt and CLOSE_OUT_RE.search(prompt[:400]):
+            name = self._in_text(prompt)
+            if name is None:
+                m = SLICE_NO_RE.search(prompt) or CLOSE_OUT_CMD_RE.match(prompt)
+                name = self._hit(self.spec, m.group(1)) if m else None
+        return (name, "close-out") if name else None
+
+    def _by_filing(self) -> tuple[str, str] | None:
+        """R5: the slices whose filing the session's own commits name, the one it is tied to
+        first."""
+        commits = self.facts.get("commits")
+        filed = self.records._r5(commits) if TRIAGE_SESSIONS and commits else None
+        if not filed:
+            return None
+        first, every = filed
+        for key in (first, *every):
+            if key not in self.names:
+                self.names.append(key)
+        return first, "triage"
+
+    def _by_prompt(self) -> tuple[str, str] | None:
+        """R3 on a headless session's first prompt: the first role it reads as, its phase with
+        it."""
+        prompt = self.facts["first_prompt"]
+        for rx, stage, _role in R3_ROLES:
+            m = rx.search(prompt[:400])
+            if m:
+                name = self._in_text(prompt)
+                phase = NAME_SAFE_RE.sub("", next((g for g in m.groups() if g), None) or "")
+                return (name, f"{stage}.P{phase}" if phase else stage) if name else None
+        return None
 
 
 def _named_of(held) -> list[str]:

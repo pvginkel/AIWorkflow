@@ -289,272 +289,61 @@ class _Units:
         return row
 
     def _build(self) -> None:
-        sl = self.slice
-        facts = sl.facts
-        skey = sl.key
-        starts, run_end, run_done = [], None, False
-        stage_info = {}
-        for stage in ("plan", "run"):
-            st = sl.states.get(stage)
-            if st is None:
-                continue
-            created = _epoch(st.get("created_at"))
+        spans = {stage: self._span(st) for stage in ("plan", "run")
+                 if (st := self.slice.states.get(stage)) is not None}
+        self._add(self._slice_row(spans), None)
+        for stage, span in spans.items():
+            self._add_stage(stage, *span)
+
+    @staticmethod
+    def _span(st: dict) -> tuple[float | None, float | None, bool]:
+        """A stage's start, its end where it is done, and whether it is."""
+        end = None
+        if st.get("done"):
+            ex = st.get("exit") or {}
             rows = st.get("rows") or []
-            end = None
-            if st.get("done"):
-                ex = st.get("exit") or {}
-                end = _epoch(ex.get("ts")) if ex.get("code") == 0 else None
-                if end is None and rows:
-                    end = _epoch(rows[-1].get("ts"))
-            if created is not None:
-                starts.append(created)
-            if stage == "run":
-                run_end, run_done = end, bool(st.get("done"))
-            stage_info[stage] = (created, end, bool(st.get("done")))
-        slice_row = _unit(
-            skey, "slice", None, facts.get("title") or sl.folder,
+            end = _epoch(ex.get("ts")) if ex.get("code") == 0 else None
+            if end is None and rows:
+                end = _epoch(rows[-1].get("ts"))
+        return _epoch(st.get("created_at")), end, bool(st.get("done"))
+
+    def _slice_row(self, spans: dict[str, tuple]) -> dict:
+        facts = self.slice.facts
+        starts = [created for created, _, _ in spans.values() if created is not None]
+        _, end, done = spans.get("run", (None, None, False))
+        plan = facts.get("plan") or {}
+        return _unit(
+            self.slice.key, "slice", None, facts.get("title") or self.slice.folder,
             card=facts.get("card"), started_at=_iso(min(starts) if starts else None),
-            ended_at=_iso(run_end) if run_done else None, outcome="done" if run_done else None,
-            measures=_measures([("planned_phases", (facts.get("plan") or {}).get("phases")),
-                                ("acceptance_criteria",
-                                 (facts.get("plan") or {}).get("acceptance_criteria"))]))
-        self._add(slice_row, None)
-        for stage in ("plan", "run"):
-            if stage not in stage_info:
-                continue
-            created, end, done = stage_info[stage]
-            st_key = f"{skey}|{stage}"
-            co = (facts.get("close_out") or {}) if stage == "run" else {}
-            self._add(_unit(st_key, "stage", skey, STAGE_TITLES[stage], variant=stage,
-                            started_at=_iso(created), ended_at=_iso(end) if done else None,
-                            outcome="done" if done else None,
-                            measures=_measures((m, co.get(k)) for k, m in CLOSE_OUT_MEASURES)),
-                      st_key)
-            st = sl.states[stage]
-            if st.get("orch"):
-                self.orch.setdefault(st["orch"], []).append((created, st_key))
-                self.anchor[st_key] = st["orch"]
-            self._history(stage, st_key, st)
-            if st_key not in self.anchor:
-                first = next((r["session"] for r in st.get("rows") or [] if r.get("session")),
-                             None)
-                if first:
-                    self.anchor[st_key] = first
+            ended_at=_iso(end) if done else None, outcome="done" if done else None,
+            measures=_measures([("planned_phases", plan.get("phases")),
+                                ("acceptance_criteria", plan.get("acceptance_criteria"))]))
+
+    def _add_stage(self, stage: str, created: float | None, end: float | None,
+                   done: bool) -> None:
+        """A stage's unit, those of its history, and the session that anchors it."""
+        sl = self.slice
+        st, st_key = sl.states[stage], f"{sl.key}|{stage}"
+        co = (sl.facts.get("close_out") or {}) if stage == "run" else {}
+        self._add(_unit(st_key, "stage", sl.key, STAGE_TITLES[stage], variant=stage,
+                        started_at=_iso(created), ended_at=_iso(end) if done else None,
+                        outcome="done" if done else None,
+                        measures=_measures((m, co.get(k)) for k, m in CLOSE_OUT_MEASURES)),
+                  st_key)
+        if st.get("orch"):
+            self.orch.setdefault(st["orch"], []).append((created, st_key))
+            self.anchor[st_key] = st["orch"]
+        self._history(stage, st_key, st)
+        if st_key not in self.anchor:
+            first = next((r["session"] for r in st.get("rows") or [] if r.get("session")), None)
+            if first:
+                self.anchor[st_key] = first
 
     def _history(self, stage: str, st_key: str, st: dict) -> None:
-        sl = self.slice
-        rows = st.get("rows") or []
-        phase_rows: dict[str | None, list[dict]] = {}
+        history = _History(self, stage, st_key, st)
         if stage == "run":
-            order = list(st.get("known") or [])
-            for pid in st.get("phases") or {}:
-                if pid not in order:
-                    order.append(pid)
-            for r in rows:
-                if r["phase"] is not None and r["phase"] not in order:
-                    order.append(r["phase"])
-            if st.get("in_flight") and st["in_flight"].get("phase"):
-                if st["in_flight"]["phase"] not in order:
-                    order.append(st["in_flight"]["phase"])
-            for r in rows:
-                phase_rows.setdefault(r["phase"], []).append(r)
-            for pid in order:
-                info = (st.get("phases") or {}).get(pid) or {}
-                mine = phase_rows.get(pid) or []
-                first = next((r for r in mine if r["role"] not in GATE_ROLES), None) or (
-                    mine[0] if mine else None)
-                merged = info.get("status") == "merged"
-                pkey = f"{st_key}|P{pid}"
-                self._add(_unit(pkey, "phase", st_key,
-                                (st.get("labels") or {}).get(pid) or f"P{pid}",
-                                started_at=_iso(_row_start(first)) if first else None,
-                                ended_at=_iso(_epoch(mine[-1]["ts"])) if merged and mine else None,
-                                outcome="done" if merged else None), st_key)
-        appended = set(st.get("appended") or [])
-        tail = st.get("tail") == TAIL
-        completion_first = None
-        if stage == "run" and not any(r["site"] for r in rows if r["role"] == "consult"):
-            completion_first = next((i for i, r in enumerate(rows)
-                                     if r["role"] == "consult" and r["phase"] is None), None)
-        elif stage == "run":
-            first = next((i for i, r in enumerate(rows)
-                          if r["role"] == "consult" and r["phase"] is None), None)
-            if first is not None and not rows[first]["site"]:
-                completion_first = first
-        triples: dict[tuple, int] = {}
-        role_counts: dict[tuple, int] = {}
-        last: dict[str | None, tuple[str, str | None]] = {}
-        seen: dict[str | None, list[tuple[str, dict]]] = {}     # phase -> [(key, row)]
-        sweep_n = 0
-        sweeps_by_run = {s.get("run"): s for s in sl.sweeps}
-        gate_files = {(g.get("phase"), g.get("role"), g.get("ts")): g for g in sl.gates}
-
-        def key_of(r: dict) -> tuple[str, int | None]:
-            base = f"{st_key}|P{r['phase']}" if r["phase"] is not None else st_key
-            rnd = r["round"]
-            if rnd is None:
-                rc = (r["phase"], r["role"])
-                role_counts[rc] = role_counts.get(rc, 0) + 1
-                rnd = role_counts[rc]
-            t = (r["phase"], r["role"], rnd)
-            triples[t] = triples.get(t, 0) + 1
-            n = triples[t]
-            return f"{base}|{r['role']}|{rnd}" + (f".{n}" if n > 1 else ""), rnd
-
-        def back(phase, pred):
-            for k, r in reversed(seen.get(phase) or []):
-                if pred(r):
-                    return k
-            return None
-
-        def before(role: str, phase) -> dict | None:
-            """The row before a round of `role` in its phase; before a test agent's round, what
-            Delivery did since the last one is passed over."""
-            over = DELIVERY_ROLES if tail and role == "test-agent" else ()
-            return next((r for _, r in reversed(seen.get(phase) or [])
-                         if r["role"] not in over), None)
-
-        def red_unit(run: int | str | None) -> str | None:
-            """The unit of a red run as a red phase's or a test-fixer's record names it
-            (`red_run.plan`, `delivery_gate._gate_row`): a full test run by its number, which its
-            row has as `round` whatever its place, or one of Delivery's by its name. That is
-            its gate, the last red run of it, or a build, which has no unit."""
-            if isinstance(run, int):
-                return back(None, lambda x: x["role"] == "sweep" and x["round"] == run)
-            if run is not None and run.endswith(" gate"):
-                return back(None, lambda x: x["role"] == "delivery-gate"
-                            and x["outcome"] == "red")
-            return None
-
-        def occasion(r: dict, kind: str | None) -> str | None:
-            role, phase = r["role"], r["phase"]
-            prev = before(role, phase)
-            stops = role.endswith("-writer") or role == "test-agent"
-            if stops and (kind == "ruling" or (prev is not None and prev["role"] == role
-                                               and prev["outcome"] in STOP_OUTCOMES)):
-                k = back(phase, lambda x: x["role"] == role and x["outcome"] in STOP_OUTCOMES)
-                if k:
-                    return k
-            if role == "code-writer":
-                if kind == "review-fix" or (kind is None and prev is not None
-                                            and prev["role"] == "code-reviewer"
-                                            and prev["outcome"] == "issues"):
-                    # a phase's own review, or the slice review (0.10.145)
-                    # whose fix phase this is
-                    return (back(phase, lambda x: x["role"] == "code-reviewer")
-                            or back(None, lambda x: x["role"] == "code-reviewer"))
-                if kind == "gate-fix" or (kind is None and prev is not None and (
-                        (prev["role"] in GATE_ROLES and prev["outcome"] == "red")
-                        or prev["role"] == "test-fixer")):
-                    return back(phase, lambda x: x["role"] in GATE_ROLES and x["outcome"] == "red")
-                if kind == "red-fix":
-                    return red_unit((st.get("reds") or {}).get(phase))
-                return None
-            if role == "test-fixer":
-                if phase is not None:
-                    return back(phase, lambda x: x["role"] in GATE_ROLES and x["outcome"] == "red")
-                red = (st.get("fixers") or {}).get(str(r["round"]))
-                return red_unit(red) if red else back(None, lambda x: x["role"] == "sweep")
-            if role == "doc-writer" and (r["round"] or 1) > 1:
-                # a later run of the docs, for what merged since the one before it
-                pid = (st.get("docs") or {}).get(str(r["round"]))
-                return f"{st_key}|P{pid}" if self.has(f"{st_key}|P{pid}") else None
-            if role == "consult" and phase is not None:
-                return back(phase, lambda x: x["role"] == "code-reviewer")
-            if role == "plan-writer" and (r["round"] or 1) > 1:
-                return back(None, lambda x: x["role"] == "plan-reviewer")
-            return None
-
-        def rework(r: dict, i: int | None) -> str | None:
-            if stage != "run":
-                return None
-            role, phase = r["role"], r["phase"]
-            if role == "consult":
-                if r["site"]:
-                    return "consult" if r["site"] == "completion" else "rework"
-                return "consult" if i is not None and i == completion_first else "rework"
-            if phase is not None and phase in appended:
-                return "rework"
-            prev = last.get(phase)
-            if tail and role == "test-agent" and (was := before(role, phase)):
-                prev = (was["role"], was["outcome"])
-            cont = prev is not None and prev[0] == role and prev[1] in (*STOP_OUTCOMES, "blocked")
-            return "rework" if (r["round"] or 0) >= 2 and not cont else None
-
-        def findings(r: dict) -> int | None:
-            if r["findings"] is not None:
-                return r["findings"]
-            rnd = str(r["round"])
-            if r["role"] == "code-reviewer":
-                return ((sl.facts.get("crf") or {}).get(str(r["phase"])) or {}).get(rnd)
-            if r["role"] == "plan-reviewer":
-                return (sl.facts.get("prf") or {}).get(rnd)
-            return None
-
-        def place(r: dict, i: int | None) -> None:
-            nonlocal sweep_n
-            role, phase = r["role"], r["phase"]
-            part_of = f"{st_key}|P{phase}" if phase is not None else st_key
-            start = _row_start(r) if i is not None else _epoch(r.get("start"))
-            end = _epoch(r.get("ts")) if i is not None else None
-            if role in NOT_UNITS:
-                last[phase] = (role, r["outcome"])
-                return
-            if role == "sweep" and stage == "run":
-                sweep_n += 1
-                key = f"{st_key}|sweep|{sweep_n}"
-                # The run's own number, which one that stopped the run took without a row. An
-                # older run keeps the place it was labelled by.
-                n = (r["round"] or sweep_n) if tail else sweep_n
-                title = f"Gate sweep {n}" if not tail else \
-                    "Full test run" + (f" {n}" if n > 1 else "")
-                row = _unit(key, "sweep", st_key, title, round=n,
-                            outcome=self._outcome(r), started_at=_iso(start), ended_at=_iso(end))
-                self._add(row, st_key)
-                rec = sweeps_by_run.get(n)
-                if rec is not None:
-                    self.test_runs.setdefault(st_key, []).extend(
-                        _sweep_runs(rec, key, start, end))
-            elif role in GATE_ROLES:
-                key, rnd = key_of(r)
-                row = _unit(key, "gate", part_of,
-                            f"{GATE_TITLES.get(role, role)} {rnd}", variant=role, round=rnd,
-                            outcome=self._outcome(r), started_at=_iso(start), ended_at=_iso(end))
-                self._add(row, st_key)
-                rec = gate_files.get((phase, role, r.get("ts")))
-                if rec is not None:
-                    info = ((sl.states["run"].get("phases") or {}).get(phase) or {}) \
-                        if phase is not None and "run" in sl.states else {}
-                    repo = _base(info.get("root")) or _base(info.get("target"))
-                    self.test_runs.setdefault(st_key, []).extend(
-                        _gate_runs(rec, key, repo, start, end))
-            else:
-                key, rnd = key_of(r)
-                kind = r["kind"]
-                row = _unit(key, "dispatch", part_of, f"{role} {rnd}",
-                            variant=r["kind"] or r["site"], role=role, round=r["round"] or rnd,
-                            outcome=self._outcome(r) if i is not None else None,
-                            started_at=_iso(start), ended_at=_iso(end),
-                            occasioned_by=occasion(r, kind), rework_kind=rework(r, i),
-                            measures=_measures([("review_findings", findings(r))])
-                            if role in ("code-reviewer", "plan-reviewer") and i is not None
-                            else [])
-                self._add(row, st_key)
-                if r.get("session"):
-                    self.windows.setdefault(r["session"], []).append(
-                        (start, end, key))
-                    self.roles.setdefault(r["session"], role)
-            last[phase] = (role, r["outcome"])
-            seen.setdefault(phase, []).append((row["key"], r))
-
-        for i, r in enumerate(rows):
-            place(r, i)
-        inf = st.get("in_flight")
-        if inf:
-            place({"ts": None, "start": inf.get("start"), "dur": None, "phase": inf.get("phase"),
-                   "role": inf.get("role") or "unknown", "round": inf.get("round"),
-                   "outcome": None, "session": inf.get("session"), "kind": inf.get("kind"),
-                   "site": inf.get("site"), "findings": None}, None)
+            history.add_phases()
+        history.add_rows()
 
     @staticmethod
     def _outcome(r: dict) -> str | None:
@@ -571,6 +360,278 @@ class _Units:
             self._add(_unit(key, "stage", self.slice.key, STAGE_TITLES[stage], variant=stage),
                       None)
         return self.row(key)
+
+
+class _History:
+    """The units of one stage's history: a run's phases, then each row and the round in flight, in
+    their order. What occasioned a round, and whether it is rework, is read off the rows before
+    it."""
+
+    def __init__(self, units: _Units, stage: str, key: str, st: dict):
+        self.units, self.slice = units, units.slice
+        self.stage, self.key, self.st = stage, key, st
+        self.rows: list[dict] = st.get("rows") or []
+        self.appended = set(st.get("appended") or [])
+        self.tail = st.get("tail") == TAIL
+        self.completion = self._completion()
+        self.triples: dict[tuple, int] = {}
+        self.role_counts: dict[tuple, int] = {}
+        self.last: dict[str | None, tuple[str, str | None]] = {}
+        self.seen: dict[str | None, list[tuple[str, dict]]] = {}     # phase -> [(key, row)]
+        self.sweep_n = 0
+        self.sweeps_by_run = {s.get("run"): s for s in self.slice.sweeps}
+        self.gate_files = {(g.get("phase"), g.get("role"), g.get("ts")): g
+                           for g in self.slice.gates}
+
+    def _completion(self) -> int | None:
+        """The place of a run's completion consult where its row does not say so: the first consult
+        outside the phases, which names no site."""
+        if self.stage != "run":
+            return None
+        first = next((i for i, r in enumerate(self.rows)
+                      if r["role"] == "consult" and r["phase"] is None), None)
+        return first if first is not None and not self.rows[first]["site"] else None
+
+    # -- the phases
+
+    def add_phases(self) -> None:
+        st = self.st
+        phase_rows: dict[str | None, list[dict]] = {}
+        for r in self.rows:
+            phase_rows.setdefault(r["phase"], []).append(r)
+        for pid in self._phases():
+            info = (st.get("phases") or {}).get(pid) or {}
+            mine = phase_rows.get(pid) or []
+            first = next((r for r in mine if r["role"] not in GATE_ROLES), None) or (
+                mine[0] if mine else None)
+            merged = info.get("status") == "merged"
+            self.units._add(_unit(
+                f"{self.key}|P{pid}", "phase", self.key,
+                (st.get("labels") or {}).get(pid) or f"P{pid}",
+                started_at=_iso(_row_start(first)) if first else None,
+                ended_at=_iso(_epoch(mine[-1]["ts"])) if merged and mine else None,
+                outcome="done" if merged else None), self.key)
+
+    def _phases(self) -> list[str]:
+        """The run's phases: the plan's in their order, then those that its state, a row or the
+        round in flight alone names."""
+        order = list(self.st.get("known") or [])
+        named = [*(self.st.get("phases") or {}), *(r["phase"] for r in self.rows),
+                 (self.st.get("in_flight") or {}).get("phase")]
+        for pid in named:
+            if pid is not None and pid not in order:
+                order.append(pid)
+        return order
+
+    # -- the rows
+
+    def add_rows(self) -> None:
+        for i, r in enumerate(self.rows):
+            self._add_row(r, i, _row_start(r), _epoch(r.get("ts")))
+        inf = self.st.get("in_flight")
+        if inf:
+            self._add_row({
+                "ts": None, "start": inf.get("start"), "dur": None, "phase": inf.get("phase"),
+                "role": inf.get("role") or "unknown", "round": inf.get("round"),
+                "outcome": None, "session": inf.get("session"), "kind": inf.get("kind"),
+                "site": inf.get("site"), "findings": None}, None, _epoch(inf.get("start")), None)
+
+    def _add_row(self, r: dict, i: int | None, start: float | None, end: float | None) -> None:
+        """One row's unit; `i` is its place in the history, None for the round in flight."""
+        role, phase = r["role"], r["phase"]
+        if role not in NOT_UNITS:
+            if role == "sweep" and self.stage == "run":
+                key = self._add_sweep(r, start, end)
+            elif role in GATE_ROLES:
+                key = self._add_gate(r, start, end)
+            else:
+                key = self._add_dispatch(r, i, start, end)
+            self.seen.setdefault(phase, []).append((key, r))
+        self.last[phase] = (role, r["outcome"])
+
+    def _above(self, phase: str | None) -> str:
+        """The unit a row is part of: its phase's, else the stage's."""
+        return f"{self.key}|P{phase}" if phase is not None else self.key
+
+    def _key_of(self, r: dict) -> tuple[str, int | None]:
+        """A round's key and its number, counted where its row has none."""
+        rnd = r["round"]
+        if rnd is None:
+            rc = (r["phase"], r["role"])
+            self.role_counts[rc] = self.role_counts.get(rc, 0) + 1
+            rnd = self.role_counts[rc]
+        t = (r["phase"], r["role"], rnd)
+        self.triples[t] = self.triples.get(t, 0) + 1
+        n = self.triples[t]
+        return f"{self._above(r['phase'])}|{r['role']}|{rnd}" + (f".{n}" if n > 1 else ""), rnd
+
+    def _add_sweep(self, r: dict, start: float | None, end: float | None) -> str:
+        self.sweep_n += 1
+        key = f"{self.key}|sweep|{self.sweep_n}"
+        # The run's own number, which one that stopped the run took without a row. An older run
+        # keeps the place it was labelled by.
+        n = (r["round"] or self.sweep_n) if self.tail else self.sweep_n
+        title = f"Gate sweep {n}" if not self.tail else \
+            "Full test run" + (f" {n}" if n > 1 else "")
+        self.units._add(_unit(key, "sweep", self.key, title, round=n,
+                              outcome=self.units._outcome(r), started_at=_iso(start),
+                              ended_at=_iso(end)), self.key)
+        rec = self.sweeps_by_run.get(n)
+        if rec is not None:
+            self.units.test_runs.setdefault(self.key, []).extend(
+                _sweep_runs(rec, key, start, end))
+        return key
+
+    def _add_gate(self, r: dict, start: float | None, end: float | None) -> str:
+        role, phase = r["role"], r["phase"]
+        key, rnd = self._key_of(r)
+        self.units._add(_unit(key, "gate", self._above(phase),
+                              f"{GATE_TITLES.get(role, role)} {rnd}", variant=role, round=rnd,
+                              outcome=self.units._outcome(r), started_at=_iso(start),
+                              ended_at=_iso(end)), self.key)
+        rec = self.gate_files.get((phase, role, r.get("ts")))
+        if rec is not None:
+            info = ((self.slice.states["run"].get("phases") or {}).get(phase) or {}) \
+                if phase is not None and "run" in self.slice.states else {}
+            repo = _base(info.get("root")) or _base(info.get("target"))
+            self.units.test_runs.setdefault(self.key, []).extend(
+                _gate_runs(rec, key, repo, start, end))
+        return key
+
+    def _add_dispatch(self, r: dict, i: int | None, start: float | None,
+                      end: float | None) -> str:
+        role = r["role"]
+        key, rnd = self._key_of(r)
+        reviews = role in ("code-reviewer", "plan-reviewer") and i is not None
+        self.units._add(_unit(
+            key, "dispatch", self._above(r["phase"]), f"{role} {rnd}",
+            variant=r["kind"] or r["site"], role=role, round=r["round"] or rnd,
+            outcome=self.units._outcome(r) if i is not None else None,
+            started_at=_iso(start), ended_at=_iso(end),
+            occasioned_by=self._occasion(r), rework_kind=self._rework(r, i),
+            measures=_measures([("review_findings", self._findings(r))]) if reviews else []),
+            self.key)
+        if r.get("session"):
+            self.units.windows.setdefault(r["session"], []).append((start, end, key))
+            self.units.roles.setdefault(r["session"], role)
+        return key
+
+    def _findings(self, r: dict) -> int | None:
+        """How many findings a review has: by its row, else by the slice's record."""
+        if r["findings"] is not None:
+            return r["findings"]
+        rnd, facts = str(r["round"]), self.slice.facts
+        if r["role"] == "code-reviewer":
+            return ((facts.get("crf") or {}).get(str(r["phase"])) or {}).get(rnd)
+        if r["role"] == "plan-reviewer":
+            return (facts.get("prf") or {}).get(rnd)
+        return None
+
+    # -- what the rows before a round say of it
+
+    def _back(self, phase: str | None, pred) -> str | None:
+        """The unit of the latest row of `phase` that `pred` holds for."""
+        for k, r in reversed(self.seen.get(phase) or []):
+            if pred(r):
+                return k
+        return None
+
+    def _red_gate(self, phase: str | None) -> str | None:
+        return self._back(phase, lambda x: x["role"] in GATE_ROLES and x["outcome"] == "red")
+
+    def _before(self, role: str, phase: str | None) -> dict | None:
+        """The row before a round of `role` in its phase; before a test agent's round, what
+        Delivery did since the last one is passed over."""
+        over = DELIVERY_ROLES if self.tail and role == "test-agent" else ()
+        return next((r for _, r in reversed(self.seen.get(phase) or [])
+                     if r["role"] not in over), None)
+
+    def _red_unit(self, run: int | str | None) -> str | None:
+        """The unit of a red run as a red phase's or a test-fixer's record names it
+        (`red_run.plan`, `delivery_gate._gate_row`): a full test run by its number, which its
+        row has as `round` whatever its place, or one of Delivery's by its name. That is
+        its gate, the last red run of it, or a build, which has no unit."""
+        if isinstance(run, int):
+            return self._back(None, lambda x: x["role"] == "sweep" and x["round"] == run)
+        if run is not None and run.endswith(" gate"):
+            return self._back(None, lambda x: x["role"] == "delivery-gate"
+                              and x["outcome"] == "red")
+        return None
+
+    def _occasion(self, r: dict) -> str | None:
+        """The unit that a round was started for."""
+        role, phase = r["role"], r["phase"]
+        prev = self._before(role, phase)
+        stop = self._answered_stop(r, prev)
+        if stop:
+            return stop
+        if role == "code-writer":
+            return self._writers_occasion(phase, r["kind"], prev)
+        if role == "test-fixer":
+            return self._fixers_occasion(r)
+        if role == "doc-writer" and (r["round"] or 1) > 1:
+            # a later run of the docs, for what merged since the one before it
+            pid = (self.st.get("docs") or {}).get(str(r["round"]))
+            return f"{self.key}|P{pid}" if self.units.has(f"{self.key}|P{pid}") else None
+        if role == "consult" and phase is not None:
+            return self._back(phase, lambda x: x["role"] == "code-reviewer")
+        if role == "plan-writer" and (r["round"] or 1) > 1:
+            return self._back(None, lambda x: x["role"] == "plan-reviewer")
+        return None
+
+    def _answered_stop(self, r: dict, prev: dict | None) -> str | None:
+        """The round of the same role that stopped on the operator, where this one goes on from
+        the answer."""
+        role = r["role"]
+        if not (role.endswith("-writer") or role == "test-agent"):
+            return None
+        if r["kind"] == "ruling" or (prev is not None and prev["role"] == role
+                                     and prev["outcome"] in STOP_OUTCOMES):
+            return self._back(r["phase"], lambda x: x["role"] == role
+                              and x["outcome"] in STOP_OUTCOMES)
+        return None
+
+    def _writers_occasion(self, phase: str | None, kind: str | None,
+                          prev: dict | None) -> str | None:
+        """What a code-writer's round fixes: a review's findings, a red gate or a red run. A row
+        with no kind goes by the row before it."""
+        if kind == "review-fix" or (kind is None and prev is not None
+                                    and prev["role"] == "code-reviewer"
+                                    and prev["outcome"] == "issues"):
+            # a phase's own review, or the slice review (0.10.145)
+            # whose fix phase this is
+            return (self._back(phase, lambda x: x["role"] == "code-reviewer")
+                    or self._back(None, lambda x: x["role"] == "code-reviewer"))
+        if kind == "gate-fix" or (kind is None and prev is not None and (
+                (prev["role"] in GATE_ROLES and prev["outcome"] == "red")
+                or prev["role"] == "test-fixer")):
+            return self._red_gate(phase)
+        if kind == "red-fix":
+            return self._red_unit((self.st.get("reds") or {}).get(phase))
+        return None
+
+    def _fixers_occasion(self, r: dict) -> str | None:
+        """The red a test-fixer was given: its phase's gate, or a run after the phases."""
+        if r["phase"] is not None:
+            return self._red_gate(r["phase"])
+        red = (self.st.get("fixers") or {}).get(str(r["round"]))
+        return self._red_unit(red) if red else self._back(None, lambda x: x["role"] == "sweep")
+
+    def _rework(self, r: dict, i: int | None) -> str | None:
+        if self.stage != "run":
+            return None
+        role, phase = r["role"], r["phase"]
+        if role == "consult":
+            if r["site"]:
+                return "consult" if r["site"] == "completion" else "rework"
+            return "consult" if i is not None and i == self.completion else "rework"
+        if phase is not None and phase in self.appended:
+            return "rework"
+        prev = self.last.get(phase)
+        if self.tail and role == "test-agent" and (was := self._before(role, phase)):
+            prev = (was["role"], was["outcome"])
+        cont = prev is not None and prev[0] == role and prev[1] in (*STOP_OUTCOMES, "blocked")
+        return "rework" if (r["round"] or 0) >= 2 and not cont else None
 
 
 def _count_runs(counts, key: str, repo: str | None, started, ended) -> list[dict]:

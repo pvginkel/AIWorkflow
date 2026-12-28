@@ -45,9 +45,6 @@ def read_facts(path, size: int | None = None) -> dict:
     runs of a slice loop its Bash calls make, read with `turn_shell`'s shell reading, and its
     Bash calls that commit, each its time and the text after `commit` (the prototype's).
     `size` reads the file as it stood when it was that long (the replay check's cuts)."""
-    import turn_shell
-    import turn_steps
-
     facts = {"cwd": None, "entrypoint": None, "first_prompt": None, "first_cmd": None,
              "cmds": [], "loops": [], "commits": []}
     with open(path, "rb") as fh:
@@ -68,41 +65,61 @@ def read_facts(path, size: int | None = None) -> dict:
                 facts["entrypoint"] = facts["entrypoint"] or d.get("entrypoint")
             m = d.get("message") if isinstance(d.get("message"), dict) else {}
             if d.get("type") == "user" and user and not d.get("isMeta"):
-                content = m.get("content")
-                if isinstance(content, list) and any(
-                        isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
-                    continue
-                origin = d.get("origin")
-                if isinstance(origin, dict) and origin.get("kind") not in (None, "human"):
-                    continue
-                t = _text_of(content).strip()
-                if not t or t.startswith(NOT_PROMPTS):
-                    continue
-                cmd = None
-                cn = CMD_NAME_RE.search(t[:600])
-                if cn:
-                    name = cn.group(1)
-                    if ":" not in name and name not in WORKFLOW_COMMANDS:
-                        continue
-                    ca = CMD_ARGS_RE.search(t)
-                    cmd = [name, (ca.group(1) if ca else "").strip()[:300]]
-                    facts["cmds"].append(cmd)
-                if facts["first_prompt"] is None:
-                    facts["first_prompt"], facts["first_cmd"] = t[:600], cmd
+                _read_prompt(facts, _person_text(d, m))
             elif d.get("type") == "assistant" and bash:
-                for b in m.get("content") or []:
-                    if not (isinstance(b, dict) and b.get("type") == "tool_use"
-                            and b.get("name") == "Bash"):
-                        continue
-                    command = str((b.get("input") or {}).get("command") or "")
-                    cm = COMMIT_RE.search(command)
-                    if cm:
-                        text = " ".join(command[cm.end():cm.end() + 800].split())[:300]
-                        facts["commits"].append([d.get("timestamp"), text])
-                    for seg in turn_shell.bash_segments(command):
-                        s = turn_shell._unwrap(seg)
-                        wm = turn_steps.WORKFLOW_RE.match(s)
-                        if wm and wm.group(1) in ("run_loop", "plan_loop"):
-                            rest = s[wm.end():]
-                            facts["loops"].append([wm.group(1), turn_steps._verb(rest), rest[:300]])
+                _read_bash(facts, d, m)
     return facts
+
+
+def _person_text(d: dict, m: dict) -> str:
+    """The text a person gave in one user record, or none: a tool's result and a message of
+    another origin are no person's."""
+    content = m.get("content")
+    if isinstance(content, list) and any(
+            isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+        return ""
+    origin = d.get("origin")
+    if isinstance(origin, dict) and origin.get("kind") not in (None, "human"):
+        return ""
+    return _text_of(content).strip()
+
+
+def _read_prompt(facts: dict, t: str) -> None:
+    """A person's text into the facts: its workflow command, and the session's first prompt where
+    it is that. Another command is no prompt."""
+    if not t or t.startswith(NOT_PROMPTS):
+        return
+    cmd = None
+    cn = CMD_NAME_RE.search(t[:600])
+    if cn:
+        name = cn.group(1)
+        if ":" not in name and name not in WORKFLOW_COMMANDS:
+            return
+        ca = CMD_ARGS_RE.search(t)
+        cmd = [name, (ca.group(1) if ca else "").strip()[:300]]
+        facts["cmds"].append(cmd)
+    if facts["first_prompt"] is None:
+        facts["first_prompt"], facts["first_cmd"] = t[:600], cmd
+
+
+def _read_bash(facts: dict, d: dict, m: dict) -> None:
+    """An assistant record's Bash calls into the facts: the commit each makes, and the runs of a
+    slice loop."""
+    import turn_shell
+    import turn_steps
+
+    for b in m.get("content") or []:
+        if not (isinstance(b, dict) and b.get("type") == "tool_use"
+                and b.get("name") == "Bash"):
+            continue
+        command = str((b.get("input") or {}).get("command") or "")
+        cm = COMMIT_RE.search(command)
+        if cm:
+            text = " ".join(command[cm.end():cm.end() + 800].split())[:300]
+            facts["commits"].append([d.get("timestamp"), text])
+        for seg in turn_shell.bash_segments(command):
+            s = turn_shell._unwrap(seg)
+            wm = turn_steps.WORKFLOW_RE.match(s)
+            if wm and wm.group(1) in ("run_loop", "plan_loop"):
+                rest = s[wm.end():]
+                facts["loops"].append([wm.group(1), turn_steps._verb(rest), rest[:300]])

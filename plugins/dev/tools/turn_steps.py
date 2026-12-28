@@ -430,20 +430,10 @@ def _step_class(sh: _Shell, s: str, bl: str, wrote: str | None, depth: int) -> l
     rest = gm.group(2) if gm else ""
     if prog == "sleep":
         return ["wait" if re.match(r"sleep\s+\d", head) else "noop"]
-    plain = (_git_read(prog, rest) if prog.startswith("git ") else
-             "read" if prog in READ_PROGS else
-             "noop" if prog in NOOP_PROGS or not prog else None)
+    plain = _plain_op(prog, rest, head, hbl, wrote)
     if plain:
-        if wrote == "edit":
-            return ["edit"]
-        if prog == "cat" and (wrote == "scratch" or (HEREDOC_MARK in head
-                                                     and not _args(hbl))):
-            return ["noop"]                # writes a scratch file, or prints a heredoc
         return [plain]
-    ops = _workflow_op(sh, head, depth)
-    if ops is None:
-        op = _kc_op(head)
-        ops = [op] if op else None
+    ops = _script_ops(sh, head, depth)
     if ops is not None:
         return ["edit"] if ops == ["read"] and wrote == "edit" else ops
     if GATE_PROG_RE.match(head) or GATE_SEG_RE.search(hbl):
@@ -459,6 +449,28 @@ def _step_class(sh: _Shell, s: str, bl: str, wrote: str | None, depth: int) -> l
     if GIT_MUTATE_RE.search(hbl):
         return ["git-mutate"]
     return [_probe_op(prog, head, hbl) or _inline_op(sh, head, s) or "other"]
+
+
+def _plain_op(prog: str, rest: str, head: str, hbl: str, wrote: str | None) -> str | None:
+    """The op of a step whose program only reads or does nothing, by what the step wrote; None
+    for any other program."""
+    plain = (_git_read(prog, rest) if prog.startswith("git ") else
+             "read" if prog in READ_PROGS else
+             "noop" if prog in NOOP_PROGS or not prog else None)
+    if plain and wrote == "edit":
+        return "edit"
+    if prog == "cat" and (wrote == "scratch" or (HEREDOC_MARK in head and not _args(hbl))):
+        return "noop"                      # writes a scratch file, or prints a heredoc
+    return plain
+
+
+def _script_ops(sh: _Shell, head: str, depth: int) -> list[str] | None:
+    """The ops of a step that runs one of the workflow's own scripts, or `kc`."""
+    ops = _workflow_op(sh, head, depth)
+    if ops is None:
+        op = _kc_op(head)
+        ops = [op] if op else None
+    return ops
 
 
 def _subst_ops(sh: _Shell, s: str, depth: int) -> list[str]:

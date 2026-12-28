@@ -257,65 +257,27 @@ class _Job:
 
     def answer(self, r: _Run) -> dict:
         tie = self.tie
-        out_calls, tool_rows, events, parts, test_runs, ci_waits = [], [], [], [], [], []
-        suites: dict[str, dict] = {}
-        builds: dict[tuple, dict] = {}
+        rows = _Rows()
         for c in self.calls:
             mid = c.get("id")
-            t = r.by_id.get(mid)
-            row = {"id": mid, "segment": r.segment_of.get(mid), "call_class": None,
-                   "avoidable_kind": None, "batchable_condition": None, "wait_cause": None}
-            if t is not None:
-                rec = t["_rec"]
-                cls = rec["cls"]
-                row["call_class"] = cls
-                row["avoidable_kind"] = (cls if cls in AVOIDABLE_CLASSES else
-                                         "batchable" if rec.get("batchable_strict") else None)
-                if cls in READ_CLASSES:
-                    row["batchable_condition"] = rec.get("batchable_why")
-                row["wait_cause"] = t["_wake"]
-                parts += [{"call": mid, "kind": "digest_section", "name": s["name"],
-                           "characters": s["characters"]} for s in t.get("_parts") or ()]
-                for tool in t["tools"]:
-                    lab = tool.get("_lab") or {}
-                    if (lab.get("command_class") or lab.get("effect_kind")
-                            or lab.get("effect_subject") or lab.get("rules")):
-                        tool_rows.append({"tool_use_id": tool["id"],
-                                          "command_class": lab.get("command_class"),
-                                          "effect_kind": lab.get("effect_kind"),
-                                          "effect_subject": lab.get("effect_subject"),
-                                          "rules": list(lab.get("rules") or [])})
-                    events += [{"call": mid, **e} for e in lab.get("events") or ()]
-                    test_runs += [{"tool_use_id": tool["id"], **x}
-                                  for x in lab.get("test_runs") or ()]
-                    for s in lab.get("test_suites") or ():
-                        suites[s["code"]] = dict(s)
-                    for b in tool.get("_ci") or ():
-                        ci_waits.append({"tool_use_id": tool["id"], "job": b["job"],
-                                         "number": b["number"]})
-                        builds[(b["job"], b["number"])] = dict(b)
-            out_calls.append(row)
+            rows.add_call(mid, r.segment_of.get(mid), r.by_id.get(mid))
         anchors = tuple(getattr(tie, "anchors", ()) or ())
-        for stage_key in anchors:
-            if hasattr(self.records, "test_runs"):
-                driver = self.records.test_runs(stage_key)
-                test_runs += driver
-                for t in driver:
-                    suites.setdefault(t["suite"], {"code": t["suite"],
-                                                   "name": t["suite"].replace("/", " ")})
+        if hasattr(self.records, "test_runs"):
+            for stage_key in anchors:
+                rows.add_driver_runs(self.records.test_runs(stage_key))
         launches = [{"n": x.get("n"), "work_unit": self.unit_of.get(x.get("n"))}
                     for x in self.launches] if self.main else []
         labels = {
             "transcript": ([{"adopted_group": getattr(tie, "adopted_group", None)}]
                            if self.main else []),
             "launches": launches,
-            "calls": out_calls,
+            "calls": rows.calls,
             "segments": r.segments,
-            "tool_calls": tool_rows,
-            "events": events,
-            "context_parts": parts,
-            "test_runs": test_runs,
-            "ci_waits": ci_waits,
+            "tool_calls": rows.tool_calls,
+            "events": rows.events,
+            "context_parts": rows.parts,
+            "test_runs": rows.test_runs,
+            "ci_waits": rows.ci_waits,
             "documents": document_labels(self.conv, tie) if self.main else [],
         }
         units = self._units([x["work_unit"] for x in launches if x["work_unit"]], anchors)
@@ -326,8 +288,8 @@ class _Job:
             checkpoint = self.checkpoint_out(r.boundary)
         return {"session_id": self.sid, "agent_id": self.aid, "answer": "labels",
                 "stamp": self.stamp, "boundary": boundary, "checkpoint": checkpoint,
-                "labels": labels, "units": units, "test_suites": list(suites.values()),
-                "ci_builds": list(builds.values())}
+                "labels": labels, "units": units, "test_suites": list(rows.suites.values()),
+                "ci_builds": list(rows.builds.values())}
 
     def _units(self, keys: list[str], anchors: tuple) -> list[dict]:
         """Every unit the labels name and every one above them; on an anchor every unit of its
@@ -344,6 +306,70 @@ class _Job:
                 seen.add(row.get("key"))
                 out.append(row)
         return out
+
+
+class _Rows:
+    """The answer's rows of the Calls and their Tool Calls, in the request's order of the Calls,
+    with the Test Suites and the CI Builds that they name."""
+
+    def __init__(self):
+        self.calls: list[dict] = []
+        self.tool_calls: list[dict] = []
+        self.events: list[dict] = []
+        self.parts: list[dict] = []
+        self.test_runs: list[dict] = []
+        self.ci_waits: list[dict] = []
+        self.suites: dict[str, dict] = {}
+        self.builds: dict[tuple, dict] = {}
+
+    def add_call(self, mid, segment: int | None, t: dict | None) -> None:
+        """A Call's row, and those of its turn's digest sections and tools; `t` is None for a
+        Call that is no turn."""
+        row = {"id": mid, "segment": segment, "call_class": None,
+               "avoidable_kind": None, "batchable_condition": None, "wait_cause": None}
+        if t is not None:
+            row.update(self._class_labels(t["_rec"]), wait_cause=t["_wake"])
+            self.parts += [{"call": mid, "kind": "digest_section", "name": s["name"],
+                            "characters": s["characters"]} for s in t.get("_parts") or ()]
+            for tool in t["tools"]:
+                self._add_tool(mid, tool)
+        self.calls.append(row)
+
+    @staticmethod
+    def _class_labels(rec: dict) -> dict:
+        """What a turn's record from the classifier says of its Call."""
+        cls = rec["cls"]
+        return {"call_class": cls,
+                "avoidable_kind": (cls if cls in AVOIDABLE_CLASSES else
+                                   "batchable" if rec.get("batchable_strict") else None),
+                "batchable_condition": rec.get("batchable_why") if cls in READ_CLASSES else None}
+
+    def _add_tool(self, mid, tool: dict) -> None:
+        """One Tool Call's rows, from its labels (`labeller_tools`) and its CI Builds."""
+        lab = tool.get("_lab") or {}
+        if (lab.get("command_class") or lab.get("effect_kind")
+                or lab.get("effect_subject") or lab.get("rules")):
+            self.tool_calls.append({"tool_use_id": tool["id"],
+                                    "command_class": lab.get("command_class"),
+                                    "effect_kind": lab.get("effect_kind"),
+                                    "effect_subject": lab.get("effect_subject"),
+                                    "rules": list(lab.get("rules") or [])})
+        self.events += [{"call": mid, **e} for e in lab.get("events") or ()]
+        self.test_runs += [{"tool_use_id": tool["id"], **x} for x in lab.get("test_runs") or ()]
+        for s in lab.get("test_suites") or ():
+            self.suites[s["code"]] = dict(s)
+        for b in tool.get("_ci") or ():
+            self.ci_waits.append({"tool_use_id": tool["id"], "job": b["job"],
+                                  "number": b["number"]})
+            self.builds[(b["job"], b["number"])] = dict(b)
+
+    def add_driver_runs(self, driver: list[dict]) -> None:
+        """A stage's Test Runs, which its anchor carries, and a suite for each that no Tool Call
+        named."""
+        self.test_runs += driver
+        for t in driver:
+            self.suites.setdefault(t["suite"], {"code": t["suite"],
+                                                "name": t["suite"].replace("/", " ")})
 
 
 # ---------------------------------------------------------------------------

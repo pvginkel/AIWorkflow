@@ -57,6 +57,16 @@ def _tool_key(name: str, inp: dict) -> str:
     return ""
 
 
+def _keep_paths(seen: set[str], txt: str) -> None:
+    """The paths a tool result put into context, up to RESULT_PATH_CAP of a turn's."""
+    if len(seen) >= RESULT_PATH_CAP:
+        return
+    for m in BASH_PATH_RE.finditer(txt[:RESULT_SCAN_CHARS]):
+        seen.add(str(Path(m.group(0))))
+        if len(seen) >= RESULT_PATH_CAP:
+            break
+
+
 def _wrote_done_record(name: str, inp: dict) -> bool:
     """Whether a write tool's text carries a plan's done-record."""
     if name not in WRITE_TOOLS:
@@ -203,31 +213,29 @@ class Replay:
             if not isinstance(blk, dict):
                 continue
             if blk.get("type") == "tool_result":
-                txt = _result_text(blk)
-                n = len(txt)
-                tid = blk.get("tool_use_id")
-                rec = self.pending.pop(tid, None)
-                if rec is not None:
-                    rec["result_chars"] += n
-                    rec["is_error"] = bool(blk.get("is_error"))
-                    if not rec["res_head"]:
-                        rec["res_head"] = txt[:FAIL_HEAD]
-                # attribute to the last turn (results follow their turn)
-                if self.turns:
-                    self.turns[-1]["result_chars"] += n
-                    seen = self.turns[-1]["res_paths"]
-                    if len(seen) < RESULT_PATH_CAP:
-                        for m in BASH_PATH_RE.finditer(txt[:RESULT_SCAN_CHARS]):
-                            seen.add(str(Path(m.group(0))))
-                            if len(seen) >= RESULT_PATH_CAP:
-                                break
-                self.on_result(tid, rec, txt, blk, o)
+                self._tool_result(o, blk)
             elif blk.get("type") == "text":
                 txt = blk.get("text", "")
                 if "<system-reminder>" in txt or "<attachment" in txt:
                     self.injected_chars += len(txt)
                 else:
                     self.user_prompts += self._user_text(o, txt)
+
+    def _tool_result(self, o: dict, blk: dict) -> None:
+        txt = _result_text(blk)
+        n = len(txt)
+        tid = blk.get("tool_use_id")
+        rec = self.pending.pop(tid, None)
+        if rec is not None:
+            rec["result_chars"] += n
+            rec["is_error"] = bool(blk.get("is_error"))
+            if not rec["res_head"]:
+                rec["res_head"] = txt[:FAIL_HEAD]
+        # attribute to the last turn (results follow their turn)
+        if self.turns:
+            self.turns[-1]["result_chars"] += n
+            _keep_paths(self.turns[-1]["res_paths"], txt)
+        self.on_result(tid, rec, txt, blk, o)
 
     def result(self) -> dict:
         return {"turns": self.turns, "user_prompts": self.user_prompts,

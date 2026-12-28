@@ -223,48 +223,55 @@ def _reduce(rel: str, path: Path) -> dict | None:
 def _walk(data_dir: Path) -> dict[str, tuple[Path, list[int]]]:
     """Every records file the labeller reads, relative path -> (path, [size, mtime_ns, ino])."""
     out: dict[str, tuple[Path, list[int]]] = {}
-
-    def add(entry: os.DirEntry, rel: str) -> None:
-        try:
-            st = entry.stat()
-        except OSError:
-            return
-        out[rel] = (Path(entry.path), [st.st_size, st.st_mtime_ns, st.st_ino])
-
-    def files(d: Path, rel: str, suffix: str):
-        try:
-            with os.scandir(d) as it:
-                for e in it:
-                    if e.name.endswith(suffix) and e.is_file():
-                        add(e, f"{rel}/{e.name}")
-        except OSError:
-            pass
-
-    files(data_dir / "groups", "groups", ".toml")
-    files(data_dir / "projects", "projects", ".json")
-    runs = data_dir / "runs"
-    try:
-        specs = sorted((e for e in os.scandir(runs) if e.is_dir()), key=lambda e: e.name)
-    except OSError:
-        specs = []
-    for spec in specs:
-        try:
-            slices = sorted((e for e in os.scandir(spec.path) if e.is_dir()), key=lambda e: e.name)
-        except OSError:
-            continue
-        for sl in slices:
-            rel = f"runs/{spec.name}/{sl.name}"
-            try:
-                with os.scandir(sl.path) as it:
-                    for e in it:
-                        if e.name in STATE_FILES or e.name == "slice.json":
-                            if e.is_file():
-                                add(e, f"{rel}/{e.name}")
-                        elif e.name in ("gates", "sweeps") and e.is_dir():
-                            files(Path(e.path), f"{rel}/{e.name}", ".json")
-            except OSError:
-                continue
+    _find_files(out, data_dir / "groups", "groups", ".toml")
+    _find_files(out, data_dir / "projects", "projects", ".json")
+    for spec in _folders_of(data_dir / "runs"):
+        for sl in _folders_of(spec.path):
+            _find_slice(out, sl.path, f"runs/{spec.name}/{sl.name}")
     return out
+
+
+def _folders_of(d) -> list[os.DirEntry]:
+    """The folders right below `d`, by name; none where it cannot be read."""
+    try:
+        return sorted((e for e in os.scandir(d) if e.is_dir()), key=lambda e: e.name)
+    except OSError:
+        return []
+
+
+def _find_slice(out: dict, d, rel: str) -> None:
+    """A slice's records files: its state files and slice.json, and those of its gates and
+    sweeps."""
+    try:
+        with os.scandir(d) as it:
+            for e in it:
+                if e.name in STATE_FILES or e.name == "slice.json":
+                    if e.is_file():
+                        _found(out, e, f"{rel}/{e.name}")
+                elif e.name in ("gates", "sweeps") and e.is_dir():
+                    _find_files(out, Path(e.path), f"{rel}/{e.name}", ".json")
+    except OSError:
+        pass
+
+
+def _find_files(out: dict, d: Path, rel: str, suffix: str) -> None:
+    """The files of one folder that end in `suffix`."""
+    try:
+        with os.scandir(d) as it:
+            for e in it:
+                if e.name.endswith(suffix) and e.is_file():
+                    _found(out, e, f"{rel}/{e.name}")
+    except OSError:
+        pass
+
+
+def _found(out: dict, entry: os.DirEntry, rel: str) -> None:
+    """One records file with its key, unless it is gone by now."""
+    try:
+        st = entry.stat()
+    except OSError:
+        return
+    out[rel] = (Path(entry.path), [st.st_size, st.st_mtime_ns, st.st_ino])
 
 
 # ---------------------------------------------------------------- the blob

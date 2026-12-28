@@ -374,78 +374,99 @@ class TurnClassifier:
         """The record of turn `t`, the next one: as `classify_turns` gives it."""
         ops, targets, reads = turn_ops(t, plan_is_edit=self.plan_is_edit)
         opset = set(ops)
-        sigs_before: set[str] = set().union(*(p["sigs"] for p in self.prev))
-        progs_before: set[str] = set().union(*(p["progs"] for p in self.prev))
-        is_retry = bool(sigs_before) and any(_sigs(r) & sigs_before for r in t["tools"])
-        bad = next((r for r in t["tools"] if _failed(r)
-                    or (progs_before and _is_help(r) and _progs(r) & progs_before)), None)
-        launched_before = bool(self.prev) and self.prev[-1]["launched"]
-        first_edit = self.first_edit
-
-        if not t["tools"]:
-            cls = ("record" if last else
-                   "wait" if t.get("notified") or launched_before else
-                   "think")
-        elif "dispatch" in opset:
-            cls = "dispatch"
-        elif "edit" in opset:
-            cls = "edit"
-        elif "gate" in opset:
-            cls = "gate"
-        elif "git-mutate" in opset:
-            cls = "commit"
-        elif "record" in opset:
-            cls = "record"
-        elif is_retry:
-            cls = "retry"
-        elif bad is not None:
-            cls = "fumble"
-        elif "wait" in opset:
-            cls = "wait"
-        elif opset <= {"git-read", "noop"} and "git-read" in opset and not self.reads_are_work:
-            cls = "git-inspect"
-        elif opset <= {"read", "git-read", "noop"} and opset & {"read", "git-read"}:
-            cls = ("orient-read" if not self.reads_are_work and (
-                first_edit is None or t["i"] < first_edit) else "work-read")
-        elif opset == {"noop"} and all(r["name"] != "Bash" for r in t["tools"]):
-            cls = "think"
-        else:
-            cls = "other"
-
+        bad = self._bad_call(t)
+        cls = self._class_of(t, opset, bad, last)
         rec = {"i": t["i"], "cls": cls, "reads": reads}
         if cls in ("retry", "fumble"):
             rec["fumble_key"] = _fumble_key(bad) if bad else ""
         if cls in READ_CLASSES:
-            paths, resolved = _read_targets(t)
-            prev = self._touched()
-            known = self.known
-            rec["batchable_why"] = (
-                "no-concrete-file" if not resolved else
-                "file-not-known" if not all(p in known for p in paths) else
-                "file-touched-before" if any(_same_file(p, q)
-                                             for p in paths for q in prev) else
-                "independent")
-            rec["independent"] = rec["batchable_why"] == "independent"
-            # batchable runs: consecutive read-only turns. Perfect batching
-            # would fold each run into its first turn. A strict one is also
-            # independent: every file it opens was in context, and none is one
-            # the turn before it read or searched, whose result may have shown
-            # it where to look. The first turn of a run is `run-start`
-            # whatever its independence said; a later one keeps the strict
-            # condition that decided it (BATCHABLE_WHYS).
-            k = self.run
-            rec["batchable"] = k > 0
-            rec["batchable_strict"] = k > 0 and rec["independent"]
-            if k == 0:
-                rec["batchable_why"] = "run-start"
+            rec.update(self._batching(t))
             self.run += 1
         else:
             self.run = 0
-
         if self.auto and self.first_edit is None and "edit" in opset:
             self.first_edit = t["i"]
-        # context lags by one turn: what turn i's result revealed is only
-        # 'known' from turn i+2, so a read at i+1 that used it is not independent
+        self._take_context(t, targets)
+        failed = [r for r in t["tools"] if _failed(r)]
+        self.prev = self.prev[-1:] + [{
+            "sigs": set().union(*(_sigs(r) for r in failed)),
+            "progs": set().union(*(_progs(r) for r in failed)),
+            "launched": _launched(t), "touched": None}]
+        self._prev_turn = t
+        return rec
+
+    def _bad_call(self, t: dict) -> dict | None:
+        """The turn's first call that failed, or that asked for the help of a program which failed
+        in the two turns before."""
+        progs_before: set[str] = set().union(*(p["progs"] for p in self.prev))
+        return next((r for r in t["tools"] if _failed(r)
+                     or (progs_before and _is_help(r) and _progs(r) & progs_before)), None)
+
+    def _is_retry(self, t: dict) -> bool:
+        """Whether a call of the turn repeats one that failed in the two turns before."""
+        sigs_before: set[str] = set().union(*(p["sigs"] for p in self.prev))
+        return bool(sigs_before) and any(_sigs(r) & sigs_before for r in t["tools"])
+
+    def _class_of(self, t: dict, opset: set[str], bad: dict | None, last: bool) -> str:
+        """The turn's class: the first of TURN_CLASSES' order that its calls give."""
+        if not t["tools"]:
+            launched_before = bool(self.prev) and self.prev[-1]["launched"]
+            return ("record" if last else
+                    "wait" if t.get("notified") or launched_before else
+                    "think")
+        if "dispatch" in opset:
+            return "dispatch"
+        if "edit" in opset:
+            return "edit"
+        if "gate" in opset:
+            return "gate"
+        if "git-mutate" in opset:
+            return "commit"
+        if "record" in opset:
+            return "record"
+        if self._is_retry(t):
+            return "retry"
+        if bad is not None:
+            return "fumble"
+        if "wait" in opset:
+            return "wait"
+        if opset <= {"read", "git-read", "noop"} and opset & {"read", "git-read"}:
+            return self._read_class(t, opset)
+        if opset == {"noop"} and all(r["name"] != "Bash" for r in t["tools"]):
+            return "think"
+        return "other"
+
+    def _read_class(self, t: dict, opset: set[str]) -> str:
+        """The class of a turn that only read."""
+        if self.reads_are_work:
+            return "work-read"
+        if "read" not in opset:
+            return "git-inspect"
+        return ("orient-read" if self.first_edit is None or t["i"] < self.first_edit
+                else "work-read")
+
+    def _batching(self, t: dict) -> dict:
+        """A read-class turn's batching verdicts, and the condition that decided them.
+
+        Batchable runs: consecutive read-only turns. Perfect batching would fold each run into its
+        first turn. A strict one is also independent: every file it opens was in context, and none
+        is one the turn before it read or searched, whose result may have shown it where to look.
+        The first turn of a run is `run-start` whatever its independence said; a later one keeps
+        the strict condition that decided it (BATCHABLE_WHYS)."""
+        paths, resolved = _read_targets(t)
+        prev = self._touched()
+        why = ("no-concrete-file" if not resolved else
+               "file-not-known" if not all(p in self.known for p in paths) else
+               "file-touched-before" if any(_same_file(p, q) for p in paths for q in prev) else
+               "independent")
+        later = self.run > 0
+        return {"batchable_why": why if later else "run-start",
+                "independent": why == "independent", "batchable": later,
+                "batchable_strict": later and why == "independent"}
+
+    def _take_context(self, t: dict, targets: list[str]) -> None:
+        """What the turn put into context. It lags by one turn: what turn i's result revealed is
+        only 'known' from turn i+2, so a read at i+1 that used it is not independent."""
         self.known.update(str(Path(p)) for p in (targets or []))
         for rr in t["tools"]:
             self.known.update(str(Path(p)) for p in bash_read_paths(rr.get("cmd") or ""))
@@ -454,13 +475,6 @@ class TurnClassifier:
         if self.pending:
             self.known.update(self.pending.pop(0))
         self.pending.append(set(t.get("res_paths") or ()))
-        failed = [r for r in t["tools"] if _failed(r)]
-        self.prev = self.prev[-1:] + [{
-            "sigs": set().union(*(_sigs(r) for r in failed)),
-            "progs": set().union(*(_progs(r) for r in failed)),
-            "launched": _launched(t), "touched": None}]
-        self._prev_turn = t
-        return rec
 
 
 def classify_turns(turns: list[dict], first_edit_turn: int | None, *,
