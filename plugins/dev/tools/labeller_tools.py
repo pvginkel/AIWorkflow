@@ -55,7 +55,6 @@ CARD_CREATED, CARD_UPDATED, FIELDNOTE_POSTED, DOCUMENT_REGISTERED, PUSH = (
 NO_SLEEP_POLL, NO_GIT_ADD_ALL, NO_TAIL_ON_BACKGROUND_LOG = (
     "no_sleep_poll", "no_git_add_all", "no_tail_on_background_log")
 GATE_RED = "gate_red"
-DIGEST_SECTION = "digest_section"
 
 # `no_git_add_all` counts only where the tree is a spec repo's, the one tree the workflow knows
 # is shared (t17-labeller-2.md D10, ruled 2026-11-16). `_add_all_counts` is the one place that

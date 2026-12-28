@@ -52,7 +52,6 @@ R5_WINDOW_S = 2 * 86400     # within two days of the filing commit's author time
 
 STAMP_FORMAT = "1"
 PILOT_BRIEF_RE = re.compile(r"^\s*/dev:(plan|run)-slice\s+(\S+)")
-SLICE_FOLDER_RE = re.compile(r"^\d+[a-z]?_")
 FOLDER_RE = re.compile(r"(?:([A-Za-z]+Specs)/slices/(?:[a-z]+/)?)?\b(\d{3}[a-z]?_[a-z0-9_]+)")
 SLICE_NO_RE = re.compile(r"\bslice\s+#?(\d{1,3}[a-z]?)\b", re.I)
 CLOSE_OUT_RE = re.compile(r"close[- ]?out", re.I)

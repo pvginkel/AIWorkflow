@@ -16,7 +16,6 @@ _OWN_OUTCOMES = labeller_vocab.UNIT_OUTCOMES
 
 # ---------------------------------------------------------------- the records' vocabulary
 
-STAGE_ORDER = ("triage", "plan", "run", "close-out")
 STAGE_TITLES = {"triage": "Triage", "plan": "Plan", "run": "Run", "close-out": "Close out"}
 GATE_ROLES = ("gate", "doc-gate", "wrap-up-gate", "delivery-gate", "fixes-gate",
               "fixes-doc-gate")
@@ -666,10 +665,6 @@ def _gate_runs(rec: dict, key: str, repo: str | None, start, end) -> list[dict]:
             continue
         out.extend(_count_runs(counts[0] if counts else None, key, repo, started, ended))
     return out
-
-
-# What the blob's head holds of each slice.
-_HEAD = (*_Units.CACHED, "sessions", "task_runner", "facts")
 
 
 # What the blob's head holds of each slice.

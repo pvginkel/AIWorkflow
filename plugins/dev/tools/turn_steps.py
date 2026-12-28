@@ -208,8 +208,6 @@ RECORD_NAME_RE = re.compile(r"(^|/)plan\.md$|result(_r\d+)?\.json$|(^|/)close-ou
 PLAN_MD_RE = re.compile(r"(^|/)plan\.md$")
 DONE_RECORD_RE = re.compile(r"\*\*Done \(P")
 
-SHELL_EDIT_RES = SHELL_EDIT_RES_BASE + [REDIRECT_RE]
-
 
 class _Shell:
     """What one Bash command has set up so far, as its steps are walked: the
