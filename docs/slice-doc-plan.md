@@ -74,6 +74,11 @@ State the design as it is now, as shipped, checked against the merged tree. No "
 what it was before; the changelog alone tells of the change. State each fact in one place and link to
 it, by [`AUTHORING.md`](AUTHORING.md) § Single source of truth.
 
+A page that this phase takes over the line limit of `.aiworkflowrc`'s `[refactor]` table is split
+along its sections in the same pass, and every link and citation of a section that moved follows it.
+The run counts the files before this phase, so a page left over the limit has the next slice's
+planning refuse. The changelog is not held to the limit.
+
 ## Gates
 
 ```bash
