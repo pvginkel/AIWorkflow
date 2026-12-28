@@ -32,7 +32,7 @@ from testkit_loop import (  # noqa: E402
     V,
     run_to_exit,
 )
-from testkit_script import (  # noqa: E402  # noqa: E402
+from testkit_script import (  # noqa: E402
     FIXER_UNPLACED,
     coded,
     committing_in,
@@ -40,7 +40,7 @@ from testkit_script import (  # noqa: E402  # noqa: E402
     mends,
     pushes_the_slice,
 )
-from testkit_slice import (  # noqa: E402  # noqa: E402
+from testkit_slice import (  # noqa: E402
     GEN_BAR_OPENING,
     append_phase,
     component_argv,  # noqa: E402

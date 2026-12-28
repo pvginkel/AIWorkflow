@@ -28,7 +28,7 @@ import pilot_client  # noqa: E402
 import plan_loop  # noqa: E402
 from testkit_driver import environment_id, patched  # noqa: E402
 from testkit_loop import call  # noqa: E402
-from testkit_plan_loop import (  # noqa: E402  # noqa: E402
+from testkit_plan_loop import (  # noqa: E402
     R_GO,
     W_DONE,
     W_Q,

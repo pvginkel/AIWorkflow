@@ -17,7 +17,7 @@ import gate_output  # noqa: E402
 import red_measurement  # noqa: E402
 from run_prompts import GATE_COPIED_LINE  # noqa: E402
 from testkit_driver import PROJECT  # noqa: E402
-from testkit_gate import (  # noqa: E402  # noqa: E402
+from testkit_gate import (  # noqa: E402
     APP_TEST,
     CEXEC_MISSING,
     GOLDEN_EXIT,
