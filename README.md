@@ -71,8 +71,8 @@ answers out.
 
 - **`plugins/dev/`** — the plugin: 8 skills, 9 agents, the contract docs ([below](#docs)), and the
   tools: the two drivers, `run_loop.py` and `plan_loop.py`, and the modules and commands beside
-  them, each with its suite. A file's docstring says what it does, and
-  [`docs/architecture.md`](docs/architecture.md) maps the main ones.
+  them, with their suites. A file's docstring says what it does, and
+  [`docs/architecture.md`](docs/architecture.md) maps them all.
 - **`.claude-plugin/marketplace.json`** — makes this repo installable.
 
 `kc project test` and `kc project lint` gate the plugin from this repo — the suites are the reason

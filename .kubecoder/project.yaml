@@ -4,9 +4,7 @@
 # toolchain with `uv run --with`, because the plugin's scripts import nothing
 # outside the standard library.
 #
-# This is the gate that makes the workflow changeable in its own home: run_loop
-# and plan_loop carry ~4,700 lines of suite between them, and before this file
-# existed there was no command that ran them here.
+# This is the gate that makes the workflow changeable in its own home.
 
 projects:
   dev-plugin:

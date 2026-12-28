@@ -227,11 +227,11 @@ phase mandatory again. See [`project-contract.md`](project-contract.md) for the 
   the failed fetch they are.
 - **Which branch.** The checked-out one, against its upstream, because that *is* the base: the run
   loop records as a repo's base whatever branch is checked out the first time it sees that repo
-  ([`run-loop.md`](run-loop.md)). Detached HEAD → skipped. A run loop's `phase/<slice>-…` branch
-  → refused (exit 1) first, upstream or not, in any repo of the set. It is usually a live run's,
-  often another environment's: pushing it, tracking it or checking something else out would
-  change that run's branch under it. So preflight never gives that advice for one. It looks the
-  slice up in the spec repo (`slices/`, then `backlog/`, then `completed/`) and probes its
+  (`bases` in [`state-json.md`](state-json.md)). Detached HEAD → skipped. A run loop's
+  `phase/<slice>-…` branch → refused (exit 1) first, upstream or not, in any repo of the set. It is
+  usually a live run's, often another environment's: pushing it, tracking it or checking something
+  else out would change that run's branch under it. So preflight never gives that advice for one. It
+  looks the slice up in the spec repo (`slices/`, then `backlog/`, then `completed/`) and probes its
   `run.lock` without taking it. A held lock names the run by its holder note, and the message
   says to wait for the phase to merge, since the run checks the base back out itself. A free lock says a bail left the
   branch: commit any work on it, check the base back out, and retry. The clean-tree check refuses

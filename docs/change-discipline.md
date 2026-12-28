@@ -62,14 +62,30 @@ The plugin runs every project. What only one of them needs is a key of its own c
 ([`project-contract.md`](../plugins/dev/docs/project-contract.md)), never a branch in the code, and a
 default leaves the projects that say nothing where they were.
 
+## Files and functions stay under the bars
+
+The `[refactor]` table in `.aiworkflowrc` holds this repo to a line limit and to qlty's two bars, by
+the check the plugin gives every project
+([`project-contract.md`](../plugins/dev/docs/project-contract.md) § Refactor). A slice's run fixes what
+its phases grew. Nothing does that for a commit made outside a slice, and planning refuses while the
+check finds anything. So run the check before such a commit, and fix what it names:
+
+```bash
+python3 plugins/dev/tools/refactor_check.py    # exits 0 with nothing over a bar
+```
+
 ## Tests
 
 - **Every change to a script ships with a test**, in the suite beside it: `test_<module>.py` for
   `<module>.py`. When code moves to another module, its tests move with it.
+- **What two suites use stands in a helper file**, `testkit_<subject>.py`, and no suite imports
+  another. A stub that every suite of the driver's takes stands in `testkit_driver.py` alone.
 - **A suite is hermetic.** It starts no agent, and reaches no controller, no tracker, no Pilot and no
   GitHub: sessions, `kc` and the project's gate are faked, and a git repository is a temporary one.
 - **A test that replaces a name does it in the module that looks the name up.** Once that code moves,
   a patch left on the old module still passes and holds nothing.
+- **A name that a suite replaces and other modules read is read through its module**, as
+  `loop_git.WORKTREE_ROOT`, never imported by name, so that one replacement holds for all of them.
 - **An assertion changes only with the behaviour it is about.** In a refactoring none does.
 
 ## The labeller's version

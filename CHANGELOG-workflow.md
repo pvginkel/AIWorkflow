@@ -4,6 +4,48 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-28 — Every file and function of the plugin under the refactor check's bars, the run loop a class made of a module per step (v0.11.1, AIWF-426)
+
+`run_loop.py` had 23,302 lines and its suite 35,692, so no session could read either whole. The
+refactor check, tried on this repo, found 31 files over 1,000 lines and 44 functions at or over
+qlty's complexity bar. They are all cut, and the check is on for this repo.
+
+**A user of the plugin meets nothing new.** Every command keeps its path, its options and its exit
+codes, and what a run writes and asks reads as it did. No assertion of the suites changed but for
+the names of modules in it.
+
+**What a project changes:** only what cites the plugin's own files.
+
+- **A section of three contract pages may stand on another page now.** `run-loop.md` keeps the plan
+  as the queue, the driver rulings, the close-out report and the steps Pilot shows. A phase's round
+  is in `run-phase.md`, the steps from Refactoring to the docs in `run-tail.md`, and Delivery,
+  Acceptance and the fixes pass in `run-delivery.md`. The keys of `state.json` went from
+  `runner-state.md` to `state-json.md`, and how each label is decided from `labeller.md` to
+  `labeller-rules.md`.
+- **A script that imports the plugin's modules may find a name in another one.** The transcript
+  replay is `turn_replay.py`'s, a Bash command's reading `turn_shell.py`'s, and the ops of a step
+  `turn_steps.py`'s, all of them `turn_profile.py`'s before. Nothing hands a moved name on.
+
+**Where things stand:**
+
+- **`run_loop.py` is the command and `RunLoop`,** which inherits a class for each step and subject,
+  each in a module of its own, `run_*.py`. `plan_loop.py` and `PlanLoop` are made the same way, of
+  `planning_*.py`. No module imports either driver.
+- **Delivery, the fixes pass's delivery, the close-out report's tool, preflight, the asks, the
+  prompts, Pilot's steps, the labeller and the turn classifier** are each cut by subject too.
+  `docs/architecture.md` has a line for every module.
+- **The suites follow the modules.** What several of them use stands in `testkit_*.py`, and the
+  driver is loaded once a process, with its stubs in one place.
+
+**The labeller is 1.2.1** and labels as 1.2.0 does: both gave the same answer, byte for byte, over
+1,200 transcripts of the home.
+
+**This repo's own rules:** planning refuses while the check finds anything here, and
+`docs/change-discipline.md` says how a commit outside a slice is checked. The doc phase splits a
+page that it takes over the limit. The changelog and the folders of records are held to nothing.
+
+**Not yet read:** the first real slice through it.
+
 ## 2026-12-25 — The run after its coding, redesigned: one green suite, one push the driver follows to its end, one session that rules the criteria (v0.11.0, AIWF-346)
 
 After its last coding phase a run took 160 minutes at the median over PilotApp's 78 slices, ran the

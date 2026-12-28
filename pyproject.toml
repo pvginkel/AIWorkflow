@@ -5,9 +5,8 @@
 # KubeCoder pod's toolchain sidecar, not out of a venv this repo owns).
 
 [tool.pytest.ini_options]
-# importlib mode: the suites load their subject with
-# `importlib.util.spec_from_file_location`, and the plugin's tools/ is not a
-# package.
+# importlib mode: the plugin's tools/ is not a package. A suite that imports from
+# it puts the folder on the path itself, or loads one script by its file.
 addopts = "--import-mode=importlib --tb=short"
 testpaths = ["plugins/dev/tools", "scripts"]
 # Python warns at a fork beside another thread, since a lock that one holds
