@@ -20,14 +20,14 @@ from testkit_git import (  # noqa: E402
     local_commit,
     plain_git,
     pushed,
-    real_log,  # noqa: E402
+    real_log,
     sh,
     with_origin,
 )
 from testkit_lease import LeasedLoop, leased_slice, origin_loop  # noqa: E402
 from testkit_loop import (  # noqa: E402
     TAIL,
-    RealGitLoop,  # noqa: E402
+    RealGitLoop,
     ScriptedLoop,
     V,
     run_to_exit,
@@ -43,7 +43,7 @@ from testkit_script import (  # noqa: E402
 from testkit_slice import (  # noqa: E402
     GEN_BAR_OPENING,
     append_phase,
-    component_argv,  # noqa: E402
+    component_argv,
     flat,
     load_state,
     make_slice,

@@ -45,7 +45,7 @@ from testkit_fixes_delivery import (  # noqa: E402
     raises,
 )
 from testkit_git import (  # noqa: E402
-    local_commit,  # noqa: E402
+    local_commit,
     plain_git,
     sh,
 )

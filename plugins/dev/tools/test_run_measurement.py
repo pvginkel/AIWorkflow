@@ -40,7 +40,7 @@ from testkit_loop import TAIL, V, run_to_exit  # noqa: E402
 from testkit_measured import (  # noqa: E402
     FIXED,
     ListingLoop,
-    PrintingLoop,  # noqa: E402
+    PrintingLoop,
     listing_run,
     measurement,
     one_suite,
@@ -54,7 +54,7 @@ from testkit_slice import (  # noqa: E402
     component_argv,
     entries_in_full,
     flat,
-    kc_said,  # noqa: E402
+    kc_said,
     lint_argv,
     load_state,
     make_slice,

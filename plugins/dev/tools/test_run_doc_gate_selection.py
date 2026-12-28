@@ -42,12 +42,12 @@ from testkit_fixes import (  # noqa: E402
     ruled_fix,
 )
 from testkit_gate import (  # noqa: E402
-    APP_TEST,  # noqa: E402
+    APP_TEST,
     outputs_of,
     split_components,
 )
 from testkit_git import (  # noqa: E402
-    commit_file,  # noqa: E402
+    commit_file,
     edit,
     plain_git,
     sh,

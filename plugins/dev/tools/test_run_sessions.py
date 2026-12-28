@@ -41,7 +41,7 @@ from testkit_script import (  # noqa: E402
     timed_out_after,
 )
 from testkit_slice import (  # noqa: E402
-    load_report,  # noqa: E402
+    load_report,
     load_state,
     make_slice,
     plant_waiting,
