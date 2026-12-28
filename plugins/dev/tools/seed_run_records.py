@@ -53,6 +53,8 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -290,87 +292,115 @@ def seed_facts(slice_dir: Path, records: Path, dry_run: bool,
     return "written", facts.get("card")
 
 
+@dataclass
+class RepoSeed:
+    """What seeding one spec repo has come to so far (`seed_repo`): its counts,
+    its notes, and whether anything failed."""
+    dry_run: bool
+    folders: int = 0
+    copied: int = 0
+    kept: int = 0
+    skipped: int = 0
+    facts_written: int = 0
+    facts_kept: int = 0
+    cards: int = 0          # of the facts written, those that name a card,
+    filed: int = 0          # and those with their filing commit
+    added: int = 0          # of the facts kept, those that got it
+    notes: list[str] = field(default_factory=list)
+    failed: bool = False
+
+    def fault(self, what: str) -> None:
+        self.failed = True
+        self.notes.append(f"  {what} — skipped")
+
+    def take_facts(self, slice_dir: Path, records: Path, filing: dict | None) -> None:
+        """The slice's slice.json, by `seed_facts`."""
+        outcome, said = seed_facts(slice_dir, records, self.dry_run, filing)
+        if outcome == "failed":
+            self.fault(f"{slice_dir.parent.name}/{slice_dir.name}/"
+                       f"{run_records.SLICE_FACTS}: {said}")
+        elif outcome in ("kept", "filed"):
+            self.facts_kept += 1
+            self.added += outcome == "filed"
+        else:
+            self.facts_written += 1
+            self.cards += said is not None
+            self.filed += filing is not None
+
+    def take_state(self, src: Path, records: Path) -> None:
+        """One of the slice's state files, copied unless its record is there."""
+        slice_dir = src.parent
+        rel = f"{slice_dir.parent.name}/{slice_dir.name}/{src.name}"
+        raw, why = read_state(src)
+        if raw is None:
+            self.skipped += 1
+            self.fault(f"{rel}: {why}")
+            return
+        dest = records / src.name
+        if self.dry_run:
+            new = not dest.exists()
+        else:
+            try:
+                records.mkdir(parents=True, exist_ok=True)
+                new = place_new(dest, raw)
+            except OSError as e:
+                self.skipped += 1
+                self.fault(f"{rel}: not written to {dest} ({e})")
+                return
+        self.copied += new
+        self.kept += not new
+
+    def head(self, repo: Path, name: str) -> str:
+        verb = "to copy" if self.dry_run else "copied"
+        adding = "to add" if self.dry_run else "added"
+        return (f"{name} ({repo}): {self.folders} slices seen, {self.copied} files "
+                f"{verb}, {self.kept} kept (already there), {self.skipped} skipped; "
+                f"{self.facts_written} {run_records.SLICE_FACTS} {verb} "
+                f"({self.cards} naming a card, {self.filed} its filing commit), "
+                f"{self.facts_kept} kept ({self.added} its filing commit {adding})")
+
+
+def _slices_with_state(slices: Path) -> Iterator[tuple[Path, list[Path]]]:
+    """Every slice folder that has a state file, with those it has, a status
+    folder at a time (`status_order`)."""
+    for status in status_order(slices):
+        for slice_dir in sorted(p for p in status.iterdir() if p.is_dir()):
+            files = [slice_dir / f for f in STATE_FILES if (slice_dir / f).is_file()]
+            if files:
+                yield slice_dir, files
+
+
 def seed_repo(repo: Path, data_dir: Path, dry_run: bool) -> tuple[list[str], bool]:
     """Copy one spec repo's state files into the records: (the lines to print,
     whether anything failed)."""
     slices = repo / "slices"
     if not slices.is_dir():
         return [f"{repo}: not a spec repo (no slices/ folder) — skipped"], True
-    root = repo.resolve()
-    name = spec_repo_name(root)
+    name = spec_repo_name(repo.resolve())
     seen: dict[str, str] = {}       # slice folder name → its status folder
-    folders = copied = kept = skipped = 0
-    facts_written = facts_kept = cards = filed = added = 0
-    notes: list[str] = []
-    failed = False
+    seed = RepoSeed(dry_run)
     adds = slice_md_adds(repo)
     if adds is None:
         adds = {}
-        notes.append(f"  {name}: git cannot read its history — no filing commits")
-    for status in status_order(slices):
-        for slice_dir in sorted(p for p in status.iterdir() if p.is_dir()):
-            files = [slice_dir / f for f in STATE_FILES if (slice_dir / f).is_file()]
-            if not files:
-                continue
-            folders += 1
-            if slice_dir.name in seen:
-                notes.append(f"  {slice_dir.name} is in both {seen[slice_dir.name]}/ "
-                             f"and {status.name}/: copied {seen[slice_dir.name]}/'s, "
-                             f"not {status.name}/'s")
-                continue
-            seen[slice_dir.name] = status.name
-            records = run_records_dir(slice_dir, data_dir)
-            if records is None:
-                skipped += len(files)
-                failed = True
-                notes.append(f"  {status.name}/{slice_dir.name}: its records folder "
-                             "cannot be told — skipped")
-                continue
-            filing = adds.get(slice_dir.name)
-            outcome, said = seed_facts(slice_dir, records, dry_run, filing)
-            if outcome == "failed":
-                failed = True
-                notes.append(f"  {status.name}/{slice_dir.name}/{run_records.SLICE_FACTS}: "
-                             f"{said} — skipped")
-            elif outcome in ("kept", "filed"):
-                facts_kept += 1
-                added += outcome == "filed"
-            else:
-                facts_written += 1
-                cards += said is not None
-                filed += filing is not None
-            for src in files:
-                rel = f"{status.name}/{slice_dir.name}/{src.name}"
-                raw, why = read_state(src)
-                if raw is None:
-                    skipped += 1
-                    failed = True
-                    notes.append(f"  {rel}: {why} — skipped")
-                    continue
-                dest = records / src.name
-                if dry_run:
-                    if dest.exists():
-                        kept += 1
-                    else:
-                        copied += 1
-                    continue
-                try:
-                    records.mkdir(parents=True, exist_ok=True)
-                    if place_new(dest, raw):
-                        copied += 1
-                    else:
-                        kept += 1
-                except OSError as e:
-                    skipped += 1
-                    failed = True
-                    notes.append(f"  {rel}: not written to {dest} ({e}) — skipped")
-    verb = "to copy" if dry_run else "copied"
-    adding = "to add" if dry_run else "added"
-    head = (f"{name} ({repo}): {folders} slices seen, {copied} files {verb}, "
-            f"{kept} kept (already there), {skipped} skipped; {facts_written} "
-            f"{run_records.SLICE_FACTS} {verb} ({cards} naming a card, {filed} its filing "
-            f"commit), {facts_kept} kept ({added} its filing commit {adding})")
-    return [head, *notes], failed
+        seed.notes.append(f"  {name}: git cannot read its history — no filing commits")
+    for slice_dir, files in _slices_with_state(slices):
+        status = slice_dir.parent.name
+        seed.folders += 1
+        if slice_dir.name in seen:
+            seed.notes.append(f"  {slice_dir.name} is in both {seen[slice_dir.name]}/ "
+                              f"and {status}/: copied {seen[slice_dir.name]}/'s, "
+                              f"not {status}/'s")
+            continue
+        seen[slice_dir.name] = status
+        records = run_records_dir(slice_dir, data_dir)
+        if records is None:
+            seed.skipped += len(files)
+            seed.fault(f"{status}/{slice_dir.name}: its records folder cannot be told")
+            continue
+        seed.take_facts(slice_dir, records, adds.get(slice_dir.name))
+        for src in files:
+            seed.take_state(src, records)
+    return [seed.head(repo, name), *seed.notes], seed.failed
 
 
 def check_groups(raw: bytes) -> str | None:

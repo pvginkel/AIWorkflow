@@ -372,6 +372,75 @@ def _is_time(value) -> bool:
         return False
 
 
+def _headline_problems(headline, who: str) -> list[str]:
+    found = _text_problems(headline, f"{who}: the headline", one_line=True)
+    if isinstance(headline, str) and re.search(r"[ \t]#+[ \t]*$", headline):
+        found.append(f"{who}: the headline ends in `#`, which Pilot reads as the "
+                     "heading's closing marks")
+    return found
+
+
+def _prose_problems(value, what: str) -> list[str]:
+    """The faults of a text that the document has as Markdown: an ask's body, or
+    a note."""
+    found = _text_problems(value, what, one_line=False)
+    if isinstance(value, str):
+        found += _markdown_problems(value, what)
+    return found
+
+
+def _key_problems(entry: dict, kind: str, who: str) -> list[str]:
+    """Each key the ask has that its kind does not take, a `due` that is none of
+    DUES, and a `put_at` that is no time."""
+    found: list[str] = []
+    for key in BLOCK_KEYS:
+        if key in entry and key not in TAKES[kind]:
+            found.append(f"{who}: {_ARTICLE[kind]} {kind} takes no `{key}`")
+    if "due" in entry:
+        if kind != "action":
+            found.append(f"{who}: {_ARTICLE[kind]} {kind} takes no `due`")
+        elif entry["due"] not in DUES:
+            found.append(f"{who}: `due` is one of {', '.join(DUES)}, not `{entry['due']}`")
+    if "put_at" in entry and not _is_time(entry["put_at"]):
+        found.append(f"{who}: `put_at: {entry['put_at']}` is no offset-aware ISO 8601 time")
+    return found
+
+
+def _recommend_problems(entry: dict, who: str) -> list[str]:
+    labels = [o.get("label", "").strip() for o in entry.get("options") or ()
+              if isinstance(o, dict) and isinstance(o.get("label"), str)]
+    if "options" not in entry:
+        return [f"{who}: `recommend` with no options"]
+    if not isinstance(entry["recommend"], str) or \
+            entry["recommend"].strip() not in labels:
+        return [f"{who}: `recommend: {entry['recommend']}` names no option"]
+    return []
+
+
+def _choice_problems(entry: dict, kind: str, who: str) -> list[str]:
+    """The faults of what the ask puts to choose from: its options, the one it
+    recommends, or a proposal in their place."""
+    found: list[str] = []
+    if "options" in entry:
+        found += _options_problems(entry["options"], who)
+    if "recommend" in entry:
+        found += _recommend_problems(entry, who)
+    if "proposal" in entry and ("options" in entry or "recommend" in entry):
+        found.append(f"{who}: `options` or `recommend` beside `proposal`")
+    if kind == "decision" and "options" not in entry and "proposal" not in entry:
+        found.append(f"{who}: a decision carries `options` or a `proposal`")
+    return found
+
+
+def _note_problems(note, who: str) -> list[str]:
+    if not isinstance(note, dict) or set(note) != {"by", "date", "text"}:
+        return [f"{who}: a note is no {{by, date, text}}"]
+    found = _text_problems(note["by"], f"{who}: a note's author", one_line=True)
+    if not isinstance(note["date"], str) or not _DATE.fullmatch(note["date"]):
+        found.append(f"{who}: a note's date `{note['date']}` is no YYYY-MM-DD")
+    return found + _prose_problems(note["text"], f"{who}: a note")
+
+
 def entry_problems(entry) -> list[str]:
     """Every fault of one ask on its own; the document's faults are
     `problems()`'s."""
@@ -388,52 +457,15 @@ def entry_problems(entry) -> list[str]:
     if kind not in KINDS:
         found.append(f"{who}: the kind `{kind}` is not decision, question or action")
         return found
-    headline = entry.get("headline")
-    found += _text_problems(headline, f"{who}: the headline", one_line=True)
-    if isinstance(headline, str) and re.search(r"[ \t]#+[ \t]*$", headline):
-        found.append(f"{who}: the headline ends in `#`, which Pilot reads as the "
-                     "heading's closing marks")
-    body = entry.get("body")
-    found += _text_problems(body, f"{who}: the body", one_line=False)
-    if isinstance(body, str):
-        found += _markdown_problems(body, f"{who}: the body")
-    for key in BLOCK_KEYS:
-        if key in entry and key not in TAKES[kind]:
-            found.append(f"{who}: {_ARTICLE[kind]} {kind} takes no `{key}`")
-    if "due" in entry:
-        if kind != "action":
-            found.append(f"{who}: {_ARTICLE[kind]} {kind} takes no `due`")
-        elif entry["due"] not in DUES:
-            found.append(f"{who}: `due` is one of {', '.join(DUES)}, not `{entry['due']}`")
-    if "put_at" in entry and not _is_time(entry["put_at"]):
-        found.append(f"{who}: `put_at: {entry['put_at']}` is no offset-aware ISO 8601 time")
-    if "options" in entry:
-        found += _options_problems(entry["options"], who)
-    if "recommend" in entry:
-        labels = [o.get("label", "").strip() for o in entry.get("options") or ()
-                  if isinstance(o, dict) and isinstance(o.get("label"), str)]
-        if "options" not in entry:
-            found.append(f"{who}: `recommend` with no options")
-        elif not isinstance(entry["recommend"], str) or \
-                entry["recommend"].strip() not in labels:
-            found.append(f"{who}: `recommend: {entry['recommend']}` names no option")
-    if "proposal" in entry and ("options" in entry or "recommend" in entry):
-        found.append(f"{who}: `options` or `recommend` beside `proposal`")
-    if kind == "decision" and "options" not in entry and "proposal" not in entry:
-        found.append(f"{who}: a decision carries `options` or a `proposal`")
+    found += _headline_problems(entry.get("headline"), who)
+    found += _prose_problems(entry.get("body"), f"{who}: the body")
+    found += _key_problems(entry, kind, who)
+    found += _choice_problems(entry, kind, who)
     for key in ("proposal", "default", "check"):
         if key in entry:
             found += _text_problems(entry[key], f"{who}: `{key}`", one_line=False)
     for note in entry.get("notes") or ():
-        if not isinstance(note, dict) or set(note) != {"by", "date", "text"}:
-            found.append(f"{who}: a note is no {{by, date, text}}")
-            continue
-        found += _text_problems(note["by"], f"{who}: a note's author", one_line=True)
-        if not isinstance(note["date"], str) or not _DATE.fullmatch(note["date"]):
-            found.append(f"{who}: a note's date `{note['date']}` is no YYYY-MM-DD")
-        found += _text_problems(note["text"], f"{who}: a note", one_line=False)
-        if isinstance(note["text"], str):
-            found += _markdown_problems(note["text"], f"{who}: a note")
+        found += _note_problems(note, who)
     lines = entry.get("answer_lines")
     if lines is not None and (not isinstance(lines, dict) or set(lines) - set(ANSWER_KEYS)
                               or not all(isinstance(v, str) for v in lines.values())):
@@ -461,48 +493,61 @@ def _frame_problems(store: dict) -> list[str]:
     return found + _opening_problems(store)
 
 
+def _premises_problems(premises) -> list[str]:
+    if not isinstance(premises, list) or not premises:
+        return ["`premises` is no list of premises"]
+    found: list[str] = []
+    for n, premise in enumerate(premises, 1):
+        what = f"premise {n}"
+        if not isinstance(premise, dict) or set(premise) != set(PREMISE_PARTS):
+            found.append(f"{what} is not its {', '.join(PREMISE_PARTS)}")
+            continue
+        for part in PREMISE_PARTS:
+            found += _text_problems(premise[part], f"{what}'s {part}", one_line=True)
+    return found
+
+
+def _out_of_scope_problems(left) -> list[str]:
+    if not isinstance(left, list) or not left:
+        return ["`out_of_scope` is no list of lines"]
+    found: list[str] = []
+    for n, line in enumerate(left, 1):
+        found += _text_problems(line, f"out-of-scope line {n}", one_line=True)
+    return found
+
+
+def _size_problems(size) -> list[str]:
+    if not isinstance(size, dict):
+        return ["`size` is not its phases, repos and tests"]
+    found: list[str] = []
+    unknown = set(size) - set(SIZE_FIELDS)
+    if unknown:
+        found.append(f"the size has no field {', '.join(f'`{k}`' for k in sorted(unknown))}")
+    phases = size.get("phases")
+    if isinstance(phases, bool) or not isinstance(phases, int) or phases < 1:
+        found.append("the size's `phases` is no count of one or more")
+    repos = size.get("repos")
+    if not isinstance(repos, list) or not repos:
+        found.append("the size names no repository")
+    else:
+        for n, repo in enumerate(repos, 1):
+            found += _text_problems(repo, f"the size's repository {n}", one_line=True)
+    if "tests" in size:
+        found += _text_problems(size["tests"], "the size's tests", one_line=True)
+    return found
+
+
 def _opening_problems(store: dict) -> list[str]:
     """The typed opening's shape: each premise its three parts, what is left
     out a list of lines, the size its phases, its repositories and the tests
     it changes where given — every value a line."""
     found: list[str] = []
     if "premises" in store:
-        premises = store["premises"]
-        if not isinstance(premises, list) or not premises:
-            found.append("`premises` is no list of premises")
-        else:
-            for n, premise in enumerate(premises, 1):
-                what = f"premise {n}"
-                if not isinstance(premise, dict) or set(premise) != set(PREMISE_PARTS):
-                    found.append(f"{what} is not its {', '.join(PREMISE_PARTS)}")
-                    continue
-                for part in PREMISE_PARTS:
-                    found += _text_problems(premise[part], f"{what}'s {part}", one_line=True)
+        found += _premises_problems(store["premises"])
     if "out_of_scope" in store:
-        left = store["out_of_scope"]
-        if not isinstance(left, list) or not left:
-            found.append("`out_of_scope` is no list of lines")
-        else:
-            for n, line in enumerate(left, 1):
-                found += _text_problems(line, f"out-of-scope line {n}", one_line=True)
+        found += _out_of_scope_problems(store["out_of_scope"])
     if "size" in store:
-        size = store["size"]
-        if not isinstance(size, dict):
-            return [*found, "`size` is not its phases, repos and tests"]
-        unknown = set(size) - set(SIZE_FIELDS)
-        if unknown:
-            found.append(f"the size has no field {', '.join(f'`{k}`' for k in sorted(unknown))}")
-        phases = size.get("phases")
-        if isinstance(phases, bool) or not isinstance(phases, int) or phases < 1:
-            found.append("the size's `phases` is no count of one or more")
-        repos = size.get("repos")
-        if not isinstance(repos, list) or not repos:
-            found.append("the size names no repository")
-        else:
-            for n, repo in enumerate(repos, 1):
-                found += _text_problems(repo, f"the size's repository {n}", one_line=True)
-        if "tests" in size:
-            found += _text_problems(size["tests"], "the size's tests", one_line=True)
+        found += _size_problems(store["size"])
     return found
 
 

@@ -344,6 +344,73 @@ def _of_any(strike: dict | None, commits: Collection[str]) -> bool:
     return len(commit) >= 7 and any(sha.startswith(commit) for sha in commits)
 
 
+def _brought_back(store: dict, eid: str, appended: bool, back: str) -> dict | None:
+    """The entry that a call for the same landing brought back already, told by
+    `back`, the first line of its LANDED note: `eid`, or, where the wrap-up
+    had `appended` it, whichever has that note."""
+    return next((e for e in store["entries"]
+                 if (appended or e["id"] == eid) and any(
+                     n.get("history") == LANDED and n["text"][0] == back
+                     for n in e.get("notes") or [])), None)
+
+
+def _append_back(store: dict, after: dict, taken: bool, remap: dict[str, str],
+                 dropped: Collection[str], day: str, back: str) -> str:
+    """An entry the wrap-up had appended, back in the store with a LANDED note
+    that says `back`, under a new id where its own is `taken`. Returns its
+    id."""
+    entry = copy.deepcopy(after)
+    if taken:
+        entry["id"] = _next_id(store, after["id"][0])
+    if _of_any(entry.get("strike"), dropped):
+        entry["strike"] = None
+    elif entry.get("strike"):
+        entry["strike"]["commit"] = _remapped(entry["strike"].get("commit"), remap)
+    entry.setdefault("notes", []).append(
+        {"by": RUN_LOOP, "date": day, "history": LANDED, "text": [back]})
+    store["entries"].append(entry)
+    return entry["id"]
+
+
+def _fields_back(cur: dict, old: dict, after: dict, ruled: bool) -> None:
+    """Each field the wrap-up changed and nobody has since; of an entry `ruled`
+    since, the restatement alone."""
+    for key in (("restated",) if ruled else _RESTORED):
+        if after.get(key) != old.get(key) and cur.get(key) == old.get(key):
+            cur[key] = copy.deepcopy(after.get(key))
+
+
+def _notes_back(cur: dict, old: dict, after: dict) -> None:
+    """The notes the wrap-up wrote, and the history notes it left in the place
+    of those it replaced."""
+    prior, left_notes = old.get("notes") or [], after.get("notes") or []
+    for i, (note, then) in enumerate(zip(prior, left_notes, strict=False)):
+        if then.get("history") == "note" and note not in left_notes \
+                and cur["notes"][i:i + 1] == [note]:
+            # a note it replaced, a history note in its place
+            cur["notes"][i] = copy.deepcopy(then)
+    cur["notes"] += [copy.deepcopy(note) for note in left_notes
+                     if note not in prior and note not in cur["notes"]]
+
+
+def _strike_back(cur: dict, strike: dict, ruled: bool, remap: dict[str, str],
+                 dropped: Collection[str]) -> str | None:
+    """The wrap-up's strike on an entry it had not appended: written again, its
+    commit remapped, or, where it does not come back, what a note says of
+    it."""
+    if _of_any(strike, dropped):
+        return (f"It had struck the entry — {strike.get('reason')} "
+                f"(`{strike['commit']}`) — and that commit was taken out "
+                "by hand, so the entry stands.")
+    commit = _remapped(strike.get("commit"), remap)
+    if ruled or cur.get("strike"):
+        return (f"It had struck the entry — {strike.get('reason')}"
+                + (f" (`{commit}`)" if commit else "")
+                + " — and the ruling stands: no strike is written over it.")
+    cur["strike"] = {**copy.deepcopy(strike), "commit": commit}
+    return None
+
+
 def restore_wrap_up_writes(slice_dir: Path | str, before: dict, left: dict,
                            remap: dict[str, str], landed: str,
                            date: str | None = None,
@@ -378,57 +445,26 @@ def restore_wrap_up_writes(slice_dir: Path | str, before: dict, left: dict,
             back = (f"The wrap-up appended this entry ({eid}), and was left out of "
                     f"the landing; it is back now that {landed}." if old is None else
                     f"What the wrap-up wrote on this entry is back, now that {landed}.")
-            there = next((e for e in store["entries"]
-                          if (old is None or e["id"] == eid) and any(
-                              n.get("history") == LANDED and n["text"][0] == back
-                              for n in e.get("notes") or [])), None)
+            there = _brought_back(store, eid, old is None, back)
             if there is not None:       # a stop fell between this and its record
                 restored.append(there["id"])
                 continue
             if old is None:
-                entry = copy.deepcopy(after)
-                if eid in by_id:
-                    entry["id"] = _next_id(store, eid[0])
-                if _of_any(entry.get("strike"), dropped):
-                    entry["strike"] = None
-                elif entry.get("strike"):
-                    entry["strike"]["commit"] = _remapped(entry["strike"].get("commit"),
-                                                          remap)
-                entry.setdefault("notes", []).append(
-                    {"by": RUN_LOOP, "date": day, "history": LANDED, "text": [back]})
-                store["entries"].append(entry)
-                restored.append(entry["id"])
+                restored.append(_append_back(store, after, eid in by_id, remap, dropped,
+                                             day, back))
                 continue
             cur = by_id.get(eid)
             if cur is None or after == old:
                 continue
             ruled = _ruled(cur)
-            for key in (("restated",) if ruled else _RESTORED):
-                if after.get(key) != old.get(key) and cur.get(key) == old.get(key):
-                    cur[key] = copy.deepcopy(after.get(key))
-            prior, left_notes = old.get("notes") or [], after.get("notes") or []
-            for i, (note, then) in enumerate(zip(prior, left_notes, strict=False)):
-                if then.get("history") == "note" and note not in left_notes \
-                        and cur["notes"][i:i + 1] == [note]:
-                    # a note it replaced, a history note in its place
-                    cur["notes"][i] = copy.deepcopy(then)
-            cur["notes"] += [copy.deepcopy(note) for note in left_notes
-                             if note not in prior and note not in cur["notes"]]
+            _fields_back(cur, old, after, ruled)
+            _notes_back(cur, old, after)
             text = [back]
             strike = after.get("strike")
-            if strike and strike != old.get("strike") and _of_any(strike, dropped):
-                text.append(f"It had struck the entry — {strike.get('reason')} "
-                            f"(`{strike['commit']}`) — and that commit was taken out "
-                            "by hand, so the entry stands.")
-            elif strike and strike != old.get("strike"):
-                commit = _remapped(strike.get("commit"), remap)
-                if ruled or cur.get("strike"):
-                    text.append(f"It had struck the entry — {strike.get('reason')}"
-                                + (f" (`{commit}`)" if commit else "")
-                                + " — and the ruling stands: no strike is written over "
-                                  "it.")
-                else:
-                    cur["strike"] = {**copy.deepcopy(strike), "commit": commit}
+            if strike and strike != old.get("strike"):
+                said = _strike_back(cur, strike, ruled, remap, dropped)
+                if said:
+                    text.append(said)
             cur["notes"].append({"by": RUN_LOOP, "date": day, "text": text,
                                  "history": LANDED})
             restored.append(eid)

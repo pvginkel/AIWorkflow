@@ -99,6 +99,10 @@ STATE_FILES = (("state.json", RUN), ("plan_state.json", PLAN))
 # step and are never one.
 DOC_GATES = ("doc-gate", "wrap-up-gate")
 FIXES_ROLES = ("fixes-gate", "fixes-doc-gate")
+# The rows that are a phase's own where they name one, and those of the
+# completion check, the slice review among them.
+PHASE_ROLES = ("code-writer", "code-reviewer", "gate", "test-fixer", "consult")
+CHECK_ROLES = ("sweep", "code-reviewer", "test-fixer", "consult")
 
 
 class Unreadable(Exception):
@@ -205,82 +209,104 @@ def appended_phases(state: dict, rows: list[dict]) -> set[str]:
             if _phase(r) is not None and _phase(r) not in seen}
 
 
+class _RunSteps(_Steps):
+    """A run's steps as its history is gone through: the rows so far, and what
+    says which step the next one falls under."""
+
+    def __init__(self, state: dict, rows: list[dict]) -> None:
+        super().__init__()
+        self.appended = appended_phases(state, rows)
+        fixes = state.get("fixes")
+        self.fixes_at = moment(fixes.get("started_at")) \
+            if isinstance(fixes, dict) else None
+        self.has_wrap_up = "wrap_up" in state or any(r.get("role") == "wrap-up"
+                                                     for r in rows)
+        self.current: dict[str, str] = {}      # phase -> the step it last started
+        self.last_review: dict[str, str] = {}  # phase -> its last review step
+        self.check: str | None = None          # the completion check's last step
+        self.completions = 0
+        self.wrapped = False
+
+    def of_fixes(self, row: dict) -> bool:
+        """Whether the row is of the fixes pass."""
+        role = row.get("role")
+        if role in FIXES_ROLES or (role == "wrap-up" and row.get("kind") == "fixes"):
+            return True
+        then = moment(row.get("ts"))
+        return (self.fixes_at is not None and then is not None
+                and then >= self.fixes_at
+                and (role == "wrap-up" or role in DOC_GATES))
+
+    def add_phase(self, phase: str, row: dict) -> None:
+        """A row of phase `phase`, of one of PHASE_ROLES."""
+        role = row.get("role")
+        if role in ("code-writer", "code-reviewer"):
+            name, round_ = "code" if role == "code-writer" else "review", _round(row)
+            code = step_code(name, round_, phase)
+            self.current[phase] = code
+            if name == "review":
+                self.last_review[phase] = code
+        else:
+            code = self.current.get(phase)
+            if role == "consult" and (code is None or split_code(code)[1] != "review"):
+                code = self.last_review.get(phase) or step_code("review", 1, phase)
+            code = code or step_code("code", 1, phase)
+            round_ = split_code(code)[2]
+        self.add(code, row, round_ == 1 and phase not in self.appended)
+
+    def add_check(self, row: dict) -> None:
+        """A row of the completion check, of one of CHECK_ROLES."""
+        role, round_ = row.get("role"), _round(row)
+        if role == "test-fixer":
+            # A flake's fixer runs after the consult's answer, inside its
+            # step; a sweep spawns no session of its own.
+            code = self.check if self.check is not None \
+                and split_code(self.check)[1] == "consult" else step_code(
+                    "consult", max(self.completions, 1))
+            self.add(code, row, split_code(code)[2] == 1)
+            return
+        if role == "consult":
+            # A session-limit wait is no answer: the redispatch keeps the step.
+            round_ = self.completions + 1
+            if row.get("outcome") != "session_limit":
+                self.completions = round_
+        # The slice review (0.10.145) is a step of no phase, numbered across the
+        # run.
+        self.check = step_code("review" if role == "code-reviewer" else role, round_)
+        self.add(self.check, row, round_ == 1)
+
+    def add_tail(self, row: dict) -> None:
+        """A row from the test phase on; one whose role has no step gives none."""
+        role = row.get("role")
+        if role == "test-agent":
+            round_ = _round(row)
+            self.add(step_code("test", round_), row, round_ == 1)
+        elif role == "doc-writer":
+            self.add("wrap-up" if self.wrapped else "docs", row, True)
+        elif role == "wrap-up":
+            self.wrapped = True
+            self.add("wrap-up", row, True)
+        elif role == "doc-gate":
+            self.add("wrap-up" if self.has_wrap_up else "docs", row, True)
+        elif role == "wrap-up-gate":
+            self.add("wrap-up", row, True)
+
+
 def run_steps(state: dict) -> dict[str, dict]:
     """The run's steps from its history, each row folded into the step that
     was active as it ran (the module's docstring)."""
     rows = _rows(state)
-    appended = appended_phases(state, rows)
-    fixes = state.get("fixes")
-    fixes_at = moment(fixes.get("started_at")) if isinstance(fixes, dict) \
-        else None
-    has_wrap_up = "wrap_up" in state or any(r.get("role") == "wrap-up"
-                                            for r in rows)
-    out = _Steps()
-    current: dict[str, str] = {}      # phase -> the step it last started
-    last_review: dict[str, str] = {}  # phase -> its last review step
-    check: str | None = None          # the completion check's last step
-    completions = 0
-    wrapped = False
-
-    def phase_ahead(phase: str, round_: int) -> bool:
-        return round_ == 1 and phase not in appended
-
+    out = _RunSteps(state, rows)
     for row in rows:
-        role, phase, round_ = row.get("role"), _phase(row), _round(row)
-        then = moment(row.get("ts"))
-        in_fixes = fixes_at is not None and then is not None and then >= fixes_at
-        if role in FIXES_ROLES or (in_fixes and (role == "wrap-up"
-                                                 or role in DOC_GATES)) \
-                or (role == "wrap-up" and row.get("kind") == "fixes"):
+        role, phase = row.get("role"), _phase(row)
+        if out.of_fixes(row):
             out.add("fixes", row, True)
-        elif phase is not None and role in ("code-writer", "code-reviewer"):
-            name = "code" if role == "code-writer" else "review"
-            code = step_code(name, round_, phase)
-            current[phase] = code
-            if name == "review":
-                last_review[phase] = code
-            out.add(code, row, phase_ahead(phase, round_))
-        elif phase is not None and role in ("gate", "test-fixer"):
-            code = current.get(phase) or step_code("code", 1, phase)
-            out.add(code, row, phase_ahead(phase, split_code(code)[2]))
-        elif phase is not None and role == "consult":
-            code = current.get(phase)
-            if code is None or split_code(code)[1] != "review":
-                code = last_review.get(phase) or step_code("review", 1, phase)
-            out.add(code, row, phase_ahead(phase, split_code(code)[2]))
-        elif role == "sweep":
-            check = step_code("sweep", round_)
-            out.add(check, row, round_ == 1)
-        elif role == "code-reviewer":
-            # The slice review (0.10.145): a step of no phase, numbered
-            # across the run.
-            check = step_code("review", round_)
-            out.add(check, row, round_ == 1)
-        elif role == "test-fixer":
-            # A flake's fixer runs after the consult's answer, inside its
-            # step; a sweep spawns no session of its own.
-            code = check if check is not None \
-                and split_code(check)[1] == "consult" else step_code(
-                    "consult", max(completions, 1))
-            out.add(code, row, split_code(code)[2] == 1)
-        elif role == "consult":
-            # A session-limit wait is no answer: the redispatch keeps the step.
-            n = completions + 1
-            if row.get("outcome") != "session_limit":
-                completions = n
-            check = step_code("consult", n)
-            out.add(check, row, n == 1)
-        elif role == "test-agent":
-            out.add(step_code("test", round_), row, round_ == 1)
-        elif role == "doc-writer":
-            out.add("wrap-up" if wrapped else "docs", row, True)
-        elif role == "wrap-up":
-            wrapped = True
-            out.add("wrap-up", row, True)
-        elif role == "doc-gate":
-            out.add("wrap-up" if has_wrap_up else "docs", row, True)
-        elif role == "wrap-up-gate":
-            out.add("wrap-up", row, True)
+        elif phase is not None and role in PHASE_ROLES:
+            out.add_phase(phase, row)
+        elif role in CHECK_ROLES:
+            out.add_check(row)
+        else:
+            out.add_tail(row)
     return out.steps
 
 

@@ -51,16 +51,9 @@ _HANDBACK = {
 }
 
 
-def read_handback(role: str, path: Path) -> tuple[list[dict], list[str]]:
-    """(asks, faults) of a role's hand-back file. An entry is one ask: a
-    decision where it gives `options` (with an optional `recommend`) or a
-    `proposal`, a question otherwise. Of a review, a `blocking` finding must
-    say its disposition, as a proposal or options, an `operator` one may
-    leave the choice open, and an `advisory` one is left in the prose
-    review; a review's ask keeps its `class`, which `is_gap` reads. Every
-    ask is checked as asks.py will render it, so a hand-back without faults
-    is a document that renders."""
-    key, fields = _HANDBACK[role]
+def _items(key: str, path: Path) -> tuple[list, list[str]]:
+    """(the entries of a hand-back file as they stand, the fault that keeps the
+    file from being read)."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -70,43 +63,71 @@ def read_handback(role: str, path: Path) -> tuple[list[dict], list[str]]:
     items = data.get(key) if isinstance(data, dict) else None
     if not isinstance(items, list):
         return [], [f'{path.name} is no {{"{key}": [...]}}']
-    found: list[str] = []
+    return items, []
+
+
+def _item_fault(role: str, item, who: str) -> str | None:
+    """What keeps an entry from being read as an ask: its shape, and of a
+    review's finding its class and the disposition a `blocking` one says."""
+    if not isinstance(item, dict):
+        return f"{who} is no object"
+    unknown = sorted(set(item) - _HANDBACK[role][1])
+    if unknown:
+        return f"{who}: no field {', '.join(unknown)}"
+    cls = item.get("class")
+    if role != "plan-reviewer" or cls == "advisory":
+        return None
+    if cls not in FINDING_CLASSES:
+        return (f"{who}: `class` is blocking, operator or "
+                f"advisory, not {cls!r}")
+    if cls == "blocking" and not (item.get("proposal")
+                                  or item.get("options")):
+        return (f"{who}: a blocking finding says its "
+                "disposition, as a `proposal` or `options`")
+    return None
+
+
+def _as_ask(scratch: dict, item: dict) -> dict:
+    """An entry as the ask it puts, checked as asks.py will render it, by
+    `scratch`, the store that takes it."""
+    block = {k: item[k] for k in ("options", "recommend", "proposal")
+             if item.get(k) not in (None, "", [])}
+    kind = "decision" if ("options" in block or "proposal" in block) \
+        else "question"
+    asks.append(scratch, kind, item.get("headline"), item.get("body"),
+                **block)
+    return {"kind": kind, "headline": item["headline"],
+            "body": item["body"], **block}
+
+
+def read_handback(role: str, path: Path) -> tuple[list[dict], list[str]]:
+    """(asks, faults) of a role's hand-back file. An entry is one ask: a
+    decision where it gives `options` (with an optional `recommend`) or a
+    `proposal`, a question otherwise. Of a review, a `blocking` finding must
+    say its disposition, as a proposal or options, an `operator` one may
+    leave the choice open, and an `advisory` one is left in the prose
+    review; a review's ask keeps its `class`, which `is_gap` reads. Every
+    ask is checked as asks.py will render it, so a hand-back without faults
+    is a document that renders."""
+    key = _HANDBACK[role][0]
+    items, found = _items(key, path)
+    if found:
+        return [], found
     out: list[dict] = []
     scratch = asks.new_store("a hand-back")
     for n, item in enumerate(items, 1):
         who = f"{key} {n}"
-        if not isinstance(item, dict):
-            found.append(f"{who} is no object")
+        fault = _item_fault(role, item, who)
+        if fault:
+            found.append(fault)
             continue
-        unknown = sorted(set(item) - fields)
-        if unknown:
-            found.append(f"{who}: no field {', '.join(unknown)}")
+        if item.get("class") == "advisory":
             continue
-        if role == "plan-reviewer":
-            cls = item.get("class")
-            if cls == "advisory":
-                continue
-            if cls not in FINDING_CLASSES:
-                found.append(f"{who}: `class` is blocking, operator or "
-                             f"advisory, not {cls!r}")
-                continue
-            if cls == "blocking" and not (item.get("proposal")
-                                          or item.get("options")):
-                found.append(f"{who}: a blocking finding says its "
-                             "disposition, as a `proposal` or `options`")
-                continue
-        block = {k: item[k] for k in ("options", "recommend", "proposal")
-                 if item.get(k) not in (None, "", [])}
-        kind = "decision" if ("options" in block or "proposal" in block) \
-            else "question"
         try:
-            asks.append(scratch, kind, item.get("headline"), item.get("body"),
-                        **block)
+            ask = _as_ask(scratch, item)
         except (asks_checks.AskError, AttributeError, TypeError) as e:
             found.append(f"{who}: {e}")
             continue
-        ask = {"kind": kind, "headline": item["headline"],
-               "body": item["body"], **block}
         if role == "plan-reviewer":
             ask["class"] = item["class"]
         out.append(ask)

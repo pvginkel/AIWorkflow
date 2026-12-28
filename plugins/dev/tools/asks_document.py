@@ -388,48 +388,34 @@ def _plain_part(text: str, where: str) -> str:
     return text
 
 
-def _value(rest: str, more: list[str], base: int, where: str) -> str:
-    """One answer line's value, from the rest of its key's line and the lines
-    under it: the subset the record writes, a plain or quoted scalar or a
-    literal block, read as written."""
-    rest = rest.strip()
-    if rest.startswith("|"):
-        header = re.fullmatch(r"\|(?:([1-9])[-+]?|[-+]([1-9])?)?(?:[ \t]+#.*)?", rest)
-        if header is None:
-            raise AskError(f"{where}: `{rest}` is no literal block's header")
-        given = header[1] or header[2]
-        first = next((line for line in more if line.strip()), None)
-        if first is None:
-            return ""
-        indent = base + int(given) if given else len(first) - len(first.lstrip(" "))
-        if indent <= base:
-            raise AskError(f"{where}: the literal block's lines stand no further in "
-                           "than its key")
-        lines = []
-        for line in more:
-            if not line.strip():
-                lines.append(line[indent:])
-            elif len(line) - len(line.lstrip(" ")) < indent:
-                raise AskError(f"{where}: a line of the literal block stands left of "
-                               "its first")
-            else:
-                lines.append(line[indent:])
-        return "\n".join(lines).strip()
-    if rest.startswith(">"):
-        raise AskError(f"{where}: a folded value (`>`) is not read; write a value of "
-                       "several lines as a literal block (`|`)")
-    text = "\n".join([rest, *more])
-    if rest.startswith('"'):
-        return _double_quoted(text, where).strip()
-    if rest.startswith("'"):
-        return _single_quoted(text, where).strip()
-    if rest[:1] in ("[", "{"):
-        raise AskError(f"{where}: a list or a mapping where one value is wanted")
-    if rest[:1] in ("&", "*", "!"):
-        raise AskError(f"{where}: an anchor, an alias or a tag is not read; write the "
-                       "value plain or quoted")
-    if rest[:1] and (rest[0] in ",]}%@`" or (rest[0] in "-?:" and rest[1:2] in ("", " "))):
-        raise AskError(f"{where}: `{rest}` cannot be written plain; quote it")
+def _literal_block(rest: str, more: list[str], base: int, where: str) -> str:
+    """The value of a literal block, `rest` its header (`|`)."""
+    header = re.fullmatch(r"\|(?:([1-9])[-+]?|[-+]([1-9])?)?(?:[ \t]+#.*)?", rest)
+    if header is None:
+        raise AskError(f"{where}: `{rest}` is no literal block's header")
+    given = header[1] or header[2]
+    first = next((line for line in more if line.strip()), None)
+    if first is None:
+        return ""
+    indent = base + int(given) if given else len(first) - len(first.lstrip(" "))
+    if indent <= base:
+        raise AskError(f"{where}: the literal block's lines stand no further in "
+                       "than its key")
+    lines = []
+    for line in more:
+        if not line.strip():
+            lines.append(line[indent:])
+        elif len(line) - len(line.lstrip(" ")) < indent:
+            raise AskError(f"{where}: a line of the literal block stands left of "
+                           "its first")
+        else:
+            lines.append(line[indent:])
+    return "\n".join(lines).strip()
+
+
+def _plain_scalar(rest: str, more: list[str], where: str) -> str:
+    """The value of a scalar written plain, its lines folded: a line break is a
+    space, and each empty line a newline."""
     value = _plain_part(rest, where) if rest and not rest.startswith("#") else ""
     blanks = 0
     for line in more:
@@ -449,54 +435,74 @@ def _value(rest: str, more: list[str], base: int, where: str) -> str:
     return value.strip()
 
 
-def _answer_lines(body: list[str], first: int, bid: str) -> dict[str, str]:
-    """The answer lines of one block's body, read as written. `first` is the
-    body's first line in the file, for the messages."""
-    entries: list[list] = []        # [key, rest, lines under it, line number]
+def _value(rest: str, more: list[str], base: int, where: str) -> str:
+    """One answer line's value, from the rest of its key's line and the lines
+    under it: the subset the record writes, a plain or quoted scalar or a
+    literal block, read as written."""
+    rest = rest.strip()
+    if rest.startswith("|"):
+        return _literal_block(rest, more, base, where)
+    if rest.startswith(">"):
+        raise AskError(f"{where}: a folded value (`>`) is not read; write a value of "
+                       "several lines as a literal block (`|`)")
+    text = "\n".join([rest, *more])
+    if rest.startswith('"'):
+        return _double_quoted(text, where).strip()
+    if rest.startswith("'"):
+        return _single_quoted(text, where).strip()
+    if rest[:1] in ("[", "{"):
+        raise AskError(f"{where}: a list or a mapping where one value is wanted")
+    if rest[:1] in ("&", "*", "!"):
+        raise AskError(f"{where}: an anchor, an alias or a tag is not read; write the "
+                       "value plain or quoted")
+    if rest[:1] and (rest[0] in ",]}%@`" or (rest[0] in "-?:" and rest[1:2] in ("", " "))):
+        raise AskError(f"{where}: `{rest}` cannot be written plain; quote it")
+    return _plain_scalar(rest, more, where)
+
+
+def _keys(body: list[str], first: int, bid: str) -> tuple[list[list], int]:
+    """(the keys of one block's body in order, each `[key, the rest of its
+    line, the lines under it, its line's number]`; how far they are
+    indented)."""
+    start = next((i for i, line in enumerate(body)
+                  if line.strip() and not line.strip().startswith("#")), None)
+    if start is None:
+        return [], 0
+    base = len(body[start]) - len(body[start].lstrip(" "))
+    entries: list[list] = []
     current: list | None = None
-    base: int | None = None
     seen: set[str] = set()
-    for n, line in enumerate(body):
-        where = f"block {bid}, line {first + n}"
-        if not line.strip():
+    for n, line in enumerate(body[start:], first + start):
+        where = f"block {bid}, line {n}"
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip(" "))
+        if not stripped:
             if current is not None:
                 current[2].append(line)
-            continue
-        indent = len(line) - len(line.lstrip(" "))
-        if base is None:
-            if line.strip().startswith("#"):
-                continue
-            base = indent
-        stripped = line.strip()
-        if indent > base or (indent == base and current is not None
-                             and (stripped == "-" or stripped.startswith("- "))):
+        elif indent > base or (indent == base and current is not None
+                               and (stripped == "-" or stripped.startswith("- "))):
             if current is None:
                 raise AskError(f"{where}: `{stripped}` belongs to no key")
             current[2].append(line)
-            continue
-        if indent < base:
+        elif indent < base:
             raise AskError(f"{where}: `{stripped}` stands left of the block's first key")
-        if stripped.startswith("#"):
+        elif stripped.startswith("#"):
             current = None
-            continue
-        m = _KEY_LINE.fullmatch(line[indent:])
-        if m is None:
-            raise AskError(f"{where}: `{stripped}` is no `key: value` line")
-        if m["key"] in seen:
-            raise AskError(f"{where}: `{m['key']}` is written twice")
-        seen.add(m["key"])
-        current = [m["key"], m["rest"] or "", [], first + n]
-        entries.append(current)
-    found: dict[str, str] = {}
-    for key, rest, more, number in entries:
-        if key in ANSWER_KEYS:
-            where = f"block {bid}, line {number}, `{key}`"
-            value = _value(rest, more, base or 0, where)
-            if _UNSTORABLE.search(value):
-                raise AskError(f"{where}: a NUL or a lone surrogate, which no record holds")
-            if value:
-                found[key] = value
-    where = f"block {bid}"
+        else:
+            m = _KEY_LINE.fullmatch(line[indent:])
+            if m is None:
+                raise AskError(f"{where}: `{stripped}` is no `key: value` line")
+            if m["key"] in seen:
+                raise AskError(f"{where}: `{m['key']}` is written twice")
+            seen.add(m["key"])
+            current = [m["key"], m["rest"] or "", [], n]
+            entries.append(current)
+    return entries, base
+
+
+def _refuse_answer(found: dict[str, str], where: str) -> None:
+    """Refuses a deferral without its `to` or a `to` without one, a `via` that is
+    none of VIAS, and a time that is none."""
     if (found.get("answer") == DEFERRED) != ("to" in found):
         raise AskError(f"{where}: `answer: deferred` goes with a `to`, and a `to` with it")
     if "via" in found and found["via"] not in VIAS:
@@ -504,6 +510,22 @@ def _answer_lines(body: list[str], first: int, bid: str) -> dict[str, str]:
     for key in ("at", "done"):
         if key in found and not _TIME.fullmatch(found[key]):
             raise AskError(f"{where}: `{key}: {found[key]}` is no date and time")
+
+
+def _answer_lines(body: list[str], first: int, bid: str) -> dict[str, str]:
+    """The answer lines of one block's body, read as written. `first` is the
+    body's first line in the file, for the messages."""
+    entries, base = _keys(body, first, bid)
+    found: dict[str, str] = {}
+    for key, rest, more, number in entries:
+        if key in ANSWER_KEYS:
+            where = f"block {bid}, line {number}, `{key}`"
+            value = _value(rest, more, base, where)
+            if _UNSTORABLE.search(value):
+                raise AskError(f"{where}: a NUL or a lone surrogate, which no record holds")
+            if value:
+                found[key] = value
+    _refuse_answer(found, f"block {bid}")
     return found
 
 
