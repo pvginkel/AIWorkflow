@@ -25,7 +25,7 @@ from sweep_prompts import (  # noqa: E402
     SWEEP_STANCE_LEFT_OUT,
     SWEEP_STANCE_REVIEW_GREEN,
 )
-from testkit_apps import EVERY_APP, VERBS, apps  # noqa: E402
+from testkit_apps import EVERY_APP, VERBS, apps, of  # noqa: E402
 from testkit_git import sh  # noqa: E402
 from testkit_loop import TAIL, V  # noqa: E402
 from testkit_script import commit_file  # noqa: E402
@@ -40,11 +40,6 @@ def swept(a, *paths):
     test run."""
     a.phase("1", *(paths or ["apps/core/backend/api.py"]))
     a.full_run()
-
-
-def of(*parts):
-    """Every command of the components `parts`, as a gate goes over them."""
-    return [("repo", part, verb) for verb in VERBS for part in parts]
 
 
 # -- the gates after the full test run -----------------------------------------

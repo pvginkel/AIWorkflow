@@ -12,6 +12,7 @@ from pathlib import Path
 
 import kc_environment
 import loop_git
+from gate_commands import gate_cmd_key
 from testkit_driver import RunLoop, patched
 from testkit_gate import apps_components
 from testkit_git import plain_git, sh
@@ -29,10 +30,16 @@ FILES = ("README.md", "libs/pilot-ui/button.ts", "apps/dependencies.toml",
          "apps/projects/backend/api.py", "docs/page.md")
 
 
+def of(*parts):
+    """Every command of the components `parts`, as a gate goes over them."""
+    return [("repo", part, verb) for verb in VERBS for part in parts]
+
+
 class AppsLoop(SweepRunLoop):
     """SweepRunLoop over real git. `ran` is every command of a full test run
-    and of a gate after it, as (the repo's name, component, verb), and `reds`
-    those of them that are red."""
+    and of a gate after it, as (the repo's name, component, verb), the
+    component None for a whole repo's, and `reds` those of them that are
+    red."""
 
     _run_doc_gate = RunLoop._run_doc_gate
 
@@ -52,7 +59,7 @@ class AppsLoop(SweepRunLoop):
         return self._gate_exec(argv, cwd, log_file, env)
 
     def _gate_exec(self, argv, cwd, log_file, env=None):
-        key = (Path(cwd).name, argv[4], argv[2])
+        key = (Path(cwd).name, *gate_cmd_key(argv))
         self.ran.append(key)
         log_file.write(f"{' '.join(argv)}\n")
         return 1 if key in self.reds else 0
@@ -162,12 +169,12 @@ class Apps:
         self.quietly(made or self.r._ensure_gate_sweep)
         return self.apps_of() if self.r.state["sweep_runs"] > was else []
 
-    def apps_of(self, name="repo"):
+    def apps_of(self, name="repo", sweep=None):
         """The apps of the repo `name` that the record has rows of, in
         manifest order: a row for each verb of every component of each, or it
         fails."""
         ran = [(name, row["component"], row["verb"])
-               for row in self.sweep["results"]
+               for row in (sweep or self.sweep)["results"]
                if Path(row["repo"]).name == name]
         listed = self.components(self.tmp / name)
         by_app = {}
