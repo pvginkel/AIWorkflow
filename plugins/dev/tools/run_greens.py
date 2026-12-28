@@ -68,9 +68,10 @@ class RunGreens:
         The tail's rule is a phase gate's, which runs the components its
         diff touches: a component's green says nothing of what another
         component's change does to it. What says that is the sweep, which
-        runs them all on one tree, so a green counts here from the last
-        sweep on alone: one that sweep took or ran, or one a gate after it
-        ran (`_since_sweep`). Of an app that sweep left out, only what a gate
+        runs every component of the apps it is of on one tree, so a green
+        counts here from the last sweep on alone: one that sweep took or ran,
+        or one a gate after it ran (`_since_sweep`). An app that sweep left
+        out is not tested against the change, and of it only what a gate
         after it ran counts at the tail, by any of these."""
         repo = str(Path(root).resolve())
         rows = self._green_rows(repo, component, verb)

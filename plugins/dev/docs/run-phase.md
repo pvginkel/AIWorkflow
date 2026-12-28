@@ -350,21 +350,21 @@ review, not a cost. Then:
   `build` too, takes a component's green across any change that touches none of its files, mapped as
   a phase gate maps its diff. A change of text alone (Markdown, Python comments and formatting)
   still counts for no `test`. A component's own green says nothing of what another component's
-  change does to it; the full test run says that, since it runs them all on one tree and never takes
-  a green by this rule. So a green counts here from the last full test run of that repo on: one that
-  run ran or took, or one a gate after it ran. A suite it left red is run again. An app it left out
-  has no green, and stays out until something of it changes ([run-tail.md](run-tail.md) § The gates
-  after the full test run). Where git no longer has the tree, and in a repo the full test run never
-  took in, everything runs. A component whose files another repo holds goes by that repo's tree. A
-  change that is no one component's counts for every component of the root app, which in a repo of
-  one app is every component: one to the repo's `.kubecoder/project.yaml`, and one to a file no
-  component takes. So does a file that `root` alone takes for a `test` where root declares none, as
-  at a phase gate there: nothing else would test it. A `lint` or a `build` that reads such a file is
-  not run again for it, and the push's build shows that red (AIWF-367). Left out: a suite that
-  exercises another component, as PilotApp's Playwright suite boots its backend, is not run at the
-  tail after a change to that component alone; PilotApp's CI runs it on the push. Before 0.10.160
-  the gate on the docs ran the bare verbs, and slice 082's ran the backend's suite in full after
-  three commits to the frontend.
+  change does to it. The full test run says that of the apps it is of: it runs every component of them
+  on one tree, and never takes a green by this rule. So a green counts here from the last full test run
+  of that repo on: one that run ran or took, or one a gate after it ran. A suite it left red is run
+  again. An app it left out is not tested against the change. It has no green, and stays out until
+  something of it changes ([run-tail.md](run-tail.md) § The gates after the full test run). Where git no
+  longer has the tree, and in a repo the full test run never took in, everything runs. A component
+  whose files another repo holds goes by that repo's tree. A change that is no one component's counts
+  for every component of the root app, which in a repo of one app is every component: one to the repo's
+  `.kubecoder/project.yaml`, and one to a file no component takes. So does a file that `root` alone
+  takes for a `test` where root declares none, as at a phase gate there: nothing else would test it. A
+  `lint` or a `build` that reads such a file is not run again for it, and the push's build shows that
+  red (AIWF-367). Left out: a suite that exercises another component, as PilotApp's Playwright suite
+  boots its backend, is not run at the tail after a change to that component alone; PilotApp's CI runs
+  it on the push. Before 0.10.160 the gate on the docs ran the bare verbs, and slice 082's ran the
+  backend's suite in full after three commits to the frontend.
 - **Merge** — straight after a green gate: no review stands between the gate and the merge, and the
   slice review reads the phase at the tail ([run-tail.md](run-tail.md) § Slice review). Worktree
   clean; a base that moved under the branch has the branch rebased onto it first, the diff proven
