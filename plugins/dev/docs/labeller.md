@@ -739,8 +739,8 @@ no paths, is skipped. The starting list follows in this order, from
 A full replay is the specification: labelling a file in parts, cut after any Call, gives what
 labelling it whole gives (F152.16). The check is part of the labeller.
 
-**The corpus tests.** Their transcripts are invented, built by the engine suite's fixture builder
-(`Script` in `test_labeller_engine.py`), and no real transcript is committed. Each test labels a
+**The corpus tests.** Their transcripts are invented, built by the labeller suites' fixture
+builder (`Script` in `testkit_labeller.py`), and no real transcript is committed. Each test labels a
 transcript whole, then grows the file the way the collector meets it: labelled whole as it stood
 at a cut, then from the boundary and checkpoint that handed back at every later cut, an answer
 `whole` labelled whole again. It merges the parts the way Pilot does, the labels before the

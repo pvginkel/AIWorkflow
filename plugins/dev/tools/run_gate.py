@@ -477,7 +477,7 @@ class RunGate:
         own statement, then the bare `kc project lint`, every component once,
         only when that ran nothing; the second step's run takes the first's
         place in `runs`. Its test takes the first alone: every component's,
-        where root declares none, is the caller's (`_run_gate`). A lint an
+        where root declares none, is the caller's (`_gate_suites`). A lint an
         accept ruling covers is not run (`_lint_accepted`), and stands
         `accepted`: root's own by a ruling on root or the repo, the bare one
         by any ruling in the repo, as `_covering` reads a whole-repo command.
