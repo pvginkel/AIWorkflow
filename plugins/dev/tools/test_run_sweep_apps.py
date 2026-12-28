@@ -293,6 +293,17 @@ def test_the_slices_work_in_the_repo_that_holds_a_components_files_changes_its_a
                                                        "HEAD")
 
 
+def test_where_nobody_can_tell_what_the_slice_did_there_its_app_runs():
+    """A phase landed in that repo with no range on record."""
+    with apps() as a:
+        client(a)
+        a.r.state["phases"]["1"] = {"status": "merged", "target": "../Client"}
+        a.phase("2", "docs/page.md")
+        assert a.full_run() == ["core", "docs"]
+        assert a.left_out() == {"repo": ["root", "projects"]}
+        assert "core runs (changed by the slice)" in a.log
+
+
 def test_an_app_with_such_a_component_is_left_out_on_both_trees():
     """The commit of the repo that holds it is on record as well: without it
     that repo would have moved for ever, and a run with a red in it be made
@@ -394,6 +405,20 @@ def test_origin_in_the_repo_that_holds_its_files_has_a_left_out_app_run():
         assert a.left_out() == {"repo": ["root", "projects"]}
         assert {row["component"] for row in a.sweep["results"]
                 if row.get("reused")} == {"docs:core", "docs:root"}
+
+
+def test_origins_commits_there_that_come_to_nothing_leave_it_out():
+    """The run is made again for that repo, whose tree is as it was, and the
+    record has no row of an app that it has as left out."""
+    with apps() as a:
+        root = client(a)
+        a.phase("1", "docs/page.md")
+        assert a.full_run() == ["docs"]
+        a.commit("a.txt", root=root)
+        a.commit("a.txt", root=root, text="one\n")
+        assert again(a, root=root) == ["docs"]
+        assert a.sweep["run"] == 2 and a.r.ran == []
+        assert a.left_out() == {"repo": ["root", "core", "projects"]}
 
 
 def test_the_app_of_the_red_it_is_made_again_for_runs():
