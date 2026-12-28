@@ -53,6 +53,17 @@ def test_parse_push_holds_errors():
     assert "`../Twice` is held twice" in joined
 
 
+def test_parse_push_holds_whatever_its_heading_says_behind_its_words():
+    """The repo was pushed then, with no word of the hold."""
+    for head in ("## Push holds (ruled 2026-12-28)", "## Push holds:",
+                 "## **Push holds**", "## push holds — the operator's"):
+        assert parse_push_holds(f"{head}\n\n- ../Held — not yet\n") == (
+            [("../Held", "not yet")], []), head
+        # and what it cannot read there is an error, as under the bare one
+        assert len(parse_push_holds(f"{head}\n\n- ../Held\n")[1]) == 1, head
+    assert parse_push_holds("## Push holdings\n\n- ../Held — no\n") == ([], [])
+
+
 def test_parse_push_holds_absent_section():
     assert parse_push_holds("# Plan\n\n### P1 — X\n\nTarget: app\n") == (
         [], [])
@@ -160,6 +171,14 @@ def test_parse_rulings_errors():
         assert bad in joined, bad
     assert joined.count("is not a driver ruling") == 5
     assert "`prd ../A` is ruled twice" in joined
+
+
+def test_parse_rulings_whatever_its_heading_says_behind_its_words():
+    for head in ("## Driver rulings (R1's answer)", "## Driver rulings:",
+                 "## **Driver rulings**", "## driver rulings — two of them"):
+        rulings, errors = parse_rulings(f"{head}\n\n- prd ../A — go\n- prd\n")
+        assert [r.key for r in rulings] == ["prd ../A"], head
+        assert len(errors) == 1, head
 
 
 def test_parse_rulings_absent_section():

@@ -95,9 +95,10 @@ The mechanical rules the parser holds every author to:
 - **Every `###` heading is a phase heading** — `### P<id> — <title>` (em dash), id
   `[A-Za-z0-9]+`. Any other `###` line is a structure error the driver nudges back. All
   non-phase sections use `##`, and the driver parses exactly four of them — `## Push holds`,
-  `## Push order`, `## Apps that run too` and `## Driver rulings`. Three more ride verbatim in every
-  code-writer's digest — `## Requirements / rulings`, `## Without a criterion` and `## Not in scope` —
-  and the rest it ignores.
+  `## Push order`, `## Apps that run too` and `## Driver rulings` — each under a heading that may say
+  more behind those words. Three more ride verbatim in every code-writer's digest —
+  `## Requirements / rulings`, `## Without a criterion` and `## Not in scope` — and the rest it
+  ignores.
 - **A plan has phases,** but for `/dev:refactor`'s. That plan has none: the run's Refactoring
   appends them from its count, and the driver starts on a plan with no phases only where that
   count finds something ([run-tail.md](run-tail.md) § Refactoring).
@@ -130,10 +131,9 @@ The mechanical rules the parser holds every author to:
     doc, in place of the driver: a stage's first deploy, or pushes that interleave with something only a
     session can do. It needs `test_phase` on. It may stand beside an order, which the session then
     follows.
-  - The driver reads the rows alone, under a heading that may say more behind `Push order`. **What it
-    would read as another order than was written is a structure error**, as with holds: a bullet it
-    cannot read, a row under another row, `by hand` said in prose or of one repo with no such row, a
-    comment left open, and a section of prose alone.
+  - The driver reads the rows alone. **What it would read as another order than was written is a
+    structure error**, as with holds: a bullet it cannot read, a row under another row, `by hand` said
+    in prose or of one repo with no such row, a comment left open, and a section of prose alone.
 - **`## Apps that run too` names the apps whose tests the full test run owes** beside those of the apps
   the slice changes ([project-contract.md](project-contract.md) § Several apps in one repository). The
   plan-writer names them, by its own rule on when ([plan-writer.md](../agents/plan-writer.md) § The plan),

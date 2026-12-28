@@ -10,15 +10,16 @@ from collections.abc import Iterator
 
 from gate_commands import SWEEP_VERBS
 
-PUSH_HOLDS_RE = re.compile(r"^##\s+Push holds\s*$", re.IGNORECASE)
-# Whatever the heading says behind its words, since a section that is passed
-# over is an app whose tests nobody runs.
+# Whatever a heading says behind its words, since a section that is passed over
+# is a held repo pushed, an app whose tests nobody runs, or a gate run that the
+# operator waived.
+PUSH_HOLDS_RE = re.compile(r"^##\s+\**Push holds\b", re.IGNORECASE)
 EXTRA_APPS_RE = re.compile(r"^##\s+\**Apps that run too\b", re.IGNORECASE)
 # A push hold or an extra app: what it names, and why.
 NAMED_ROW_RE = re.compile(r"^\s*[-*]\s+\**`?(\S+?)`?\**\s+—\s+(\S.*?)\s*$")
 # An item of a list that is none of `-` or `*`.
 OTHER_ITEM_RE = re.compile(r"^\s*(?:\+|\d{1,2}[.)])\s")
-DRIVER_RULINGS_RE = re.compile(r"^##\s+Driver rulings\s*$", re.IGNORECASE)
+DRIVER_RULINGS_RE = re.compile(r"^##\s+\**Driver rulings\b", re.IGNORECASE)
 RULING_BULLET_RE = re.compile(r"^\s*[-*]\s+(\S+)\s+(.*?)\s*$")
 RULING_TARGET_RE = re.compile(r"^\**`?(\S+?)`?\**$")
 RULING_ACCEPT_RE = re.compile(r"^\**`?(\S+?)`?\**\s+`?(\S+?)`?$")
