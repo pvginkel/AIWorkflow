@@ -20,7 +20,7 @@ import detached_run  # noqa: E402
 import kc_environment  # noqa: E402
 import plugin_install  # noqa: E402
 from testkit_driver import PROJECT, RunLoop, patched, run_loop  # noqa: E402
-from testkit_git import edit, sh  # noqa: E402
+from testkit_git import sh  # noqa: E402
 from testkit_loop import call, dry_run_from, dry_run_repo  # noqa: E402
 from testkit_phase import gated_specs, specs_as_target, specs_phase  # noqa: E402
 from testkit_slice import (  # noqa: E402
@@ -64,11 +64,6 @@ def test_a_dry_run_lists_a_spec_repo_phase_that_names_the_slice_tree():
                 "phase makes under `slices/` back out at its merge") in err
         assert "phase P1:" not in err and "phase P2:" not in err
         assert "phase P4:" not in err
-
-
-def committing(rel, text):
-    """A step's effect: the session commits `text` as `rel`."""
-    return lambda loop: edit(loop.repo_root, rel, text)
 
 
 # -- dry run ------------------------------------------------------------------
