@@ -20,6 +20,7 @@ import kc_environment  # noqa: E402
 import loop_locks  # noqa: E402
 from loop_errors import Halted  # noqa: E402
 from testkit_driver import PROJECT, Bailout, patched  # noqa: E402
+from testkit_gate import apps_components  # noqa: E402
 from testkit_git import local_commit, plain_git, pushed, sh, with_origin  # noqa: E402
 from testkit_lease import LeasedLoop, leased_slice, origin_loop  # noqa: E402
 from testkit_loop import FetchingLoop, V, agent_prompt, halt_file, run_to_exit  # noqa: E402
@@ -254,6 +255,55 @@ def test_migrations_on_both_sides_leave_the_base_before_anything_moves():
                         f"slice {mine}")
             assert f"not moved: both sides add migrations, origin {theirs}" \
                 in (slice_dir / "log.txt").read_text()
+
+
+def test_migrations_on_both_sides_leave_the_base_only_within_one_app():
+    """Each app numbers its own, so origin's in one app are taken over the
+    slice's in another. An app's are those in its folder, the root app's those
+    in none, and the reason names no migration of an app where one side has
+    none."""
+    if shutil.which("git") is None:
+        return
+    core, core_two, core_jobs = (
+        "apps/core/backend/versions/0012_mine.py",
+        "apps/core/backend/versions/0012_theirs.py",
+        "apps/core/jobs/versions/0012_theirs.py")
+    projects, projects_two, root = (
+        "apps/projects/backend/versions/0012_mine.py",
+        "apps/projects/backend/versions/0012_theirs.py",
+        "db/versions/0012_theirs.py")
+    for mine, theirs, left in (
+            ([core], [projects_two], None),
+            ([core, projects], [root], None),
+            ([core, projects], [core_two, root], ([core_two], [core])),
+            ([core], [core_jobs], ([core_jobs], [core])),
+            ([core, projects], [core_two, projects_two, root],
+             ([core_two, projects_two], [core, projects]))):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            slice_dir, repo, other = leased_slice(tmp)
+            with open(repo / ".aiworkflowrc", "a") as rc_file:
+                rc_file.write('[migrations]\npaths = ["**/versions/*.py"]\n'
+                              'check = "heads-are-one"\n')
+            sh(repo, "commit", "-qam", "migrations named")
+            sh(repo, "push", "-q", "origin", "main")
+            sh(other, "pull", "-q")
+            for name in mine:
+                was = local_commit(repo, name)
+            for name in theirs:
+                tip = pushed(other, name, "revision = '0012'\n")
+            r = origin_loop(slice_dir, repo)
+            with patched(kc_environment, load_project_dirs=apps_components):
+                assert r._take_test_origin() is (left is None), (mine, theirs)
+            [row] = r.state["test_origin"]
+            if left is None:
+                assert row["how"] == "rebased"
+                assert sh(repo, "rev-parse", f"main~{len(mine)}") == tip
+                continue
+            assert sh(repo, "rev-parse", "main") == was
+            assert (row["how"], row["why"]) == (
+                "left", f"both sides add migrations, origin "
+                        f"{', '.join(left[0])} and the slice "
+                        f"{', '.join(left[1])}")
 
 
 def test_the_take_before_the_test_phase_passes_over_what_no_push_will_carry():

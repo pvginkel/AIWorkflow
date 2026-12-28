@@ -10,7 +10,9 @@ and its other parts through `self`.
 import dataclasses
 from pathlib import Path
 
+import kc_environment
 from loop_errors import Bailout
+from repo_apps import RepoApps
 from run_prompts import ORIGIN_TAKEN_HOW
 from tail_prompts import TEST_ORIGIN_LEFT, TEST_ORIGIN_SWEPT, TEST_ORIGIN_TAKEN, TEST_ORIGIN_UNSWEPT
 
@@ -71,7 +73,7 @@ class RunPushOrigin:
         the same two commits. A fetch that fails is a log line, and the refs
         the last one left stand. Left for the test agent, with the reason, as
         `_onto_origin` leaves it, and where origin's commits and the slice's
-        own both add migrations (`_migrations_on_both`).
+        own both add migrations in one app (`_migrations_on_both`).
 
         Every take, and every base left, is a row of `test_origin`, on disk
         before the next repo: `round`, `repo`, `base`, `origin` (its commit),
@@ -129,8 +131,9 @@ class RunPushOrigin:
     def _migrations_on_both(self, root: Path, base: str,
                             tip: str) -> str:
         """Why the test agent is left a base where origin's commits and the
-        slice's own both add migrations, empty where they do not. Read
-        before anything moves, from both sides of the fork. At a phase's
+        slice's own both add migrations in one app of the repo, with those of
+        such an app alone, empty where they do not: each app numbers its own.
+        Read before anything moves, from both sides of the fork. At a phase's
         start the phase's gate owes the project's migration check and its
         writer mends a collision; here the only mend is the project's own
         procedure, which may order the slice's renumbered. Told only by
@@ -144,6 +147,14 @@ class RunPushOrigin:
                         for end in (tip, base))
         if not theirs or not ours:
             return ""
+        apps = RepoApps(kc_environment.load_project_dirs(root), root)
+        both = ({app for name in theirs for app in apps.apps_of(name)}
+                & {app for name in ours for app in apps.apps_of(name)})
+        if not both:
+            return ""
+        theirs, ours = ([name for name in side
+                         if both.intersection(apps.apps_of(name))]
+                        for side in (theirs, ours))
         return (f"both sides add migrations, origin {', '.join(theirs)} and "
                 f"the slice {', '.join(ours)}")
 

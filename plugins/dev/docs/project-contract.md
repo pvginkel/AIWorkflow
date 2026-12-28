@@ -71,6 +71,12 @@ app's that is in none of its components runs every component of the app. One of 
 library's that every app uses among them, runs no component of another app but one that runs from
 the repository's root.
 
+**Two checks look within each app**, and tell it by where a file sits:
+
+- Identical code is a finding only where two or more copies are in one app ([§ 2](#refactor)).
+- Origin's new migrations are left to the acceptance session only where the slice adds one in the
+  same app ([§ 2](#the-switches), `devlock.take_origin`). Each app numbers its own.
+
 **A library or a folder of docs gets a component of its own** where it has commands of its own, or where
 a change in it need not run the whole app around it:
 
@@ -303,10 +309,10 @@ mandatory again. One that is off and still names its procedure doc is refused: o
   has it whatever it says, since nobody else takes origin there.
 
   The driver leaves a repo to the acceptance session where the rebase conflicts, and where origin's new
-  commits and the slice's own both carry migrations, which it knows by `[migrations]`'s `paths` alone. With
-  `test_phase` off that session makes no push, and the run stops (`blocked`). So a project whose migrations
-  need renumbering after a rebase declares that table before it turns this on. Where that session pushes, it
-  still rebases under the lease, for an origin that moves in between.
+  commits and the slice's own both carry migrations of one app, which it knows by `[migrations]`'s
+  `paths` alone. With `test_phase` off that session makes no push, and the run stops (`blocked`). So a
+  project whose migrations need renumbering after a rebase declares that table before it turns this on.
+  Where that session pushes, it still rebases under the lease, for an origin that moves in between.
 - **`[migrations]`** (default none) — the project's migration check. `paths` are git glob
   pathspecs, relative to the repo root, that a migration file matches; `check` is a command, run
   through `sh -c` from the phase's tree, that exits 0 while the migrations are consistent: for
@@ -541,8 +547,8 @@ check finds over any of them is a finding, and every kind of finding is treated 
   class none of the spec repo's pages.
 - **`qlty = true`** (default `false`) adds two kinds of finding in the repo, which qlty measures:
   - a function at or over **`function_complexity`**, qlty's cognitive complexity (default 35);
-  - **`identical_code`**, the same code in two or more places (default `true`; `false` turns
-    this kind off).
+  - **`identical_code`**, the same code in two or more places of one app, each app's copies a
+    finding of their own (default `true`; `false` turns this kind off).
 
   They read source only. qlty leaves out the tests that **`test_patterns`** name, qlty globs
   (default `["**/tests/**", "**/*.test.*", "**/*.spec.*"]`). The check leaves out the
@@ -561,8 +567,8 @@ check finds over any of them is a finding, and every kind of finding is treated 
   - `{ path = "…", function = "…" }` lets a function stay whole, keyed by its file and its name.
     qlty gives a method's name without its class, so two methods of one name in one file share
     an entry.
-  - `{ identical = ["…", "…"] }` lets identical code stay whose copies are in exactly those
-    files.
+  - `{ identical = ["…", "…"] }` lets identical code stay whose copies in one app are in exactly
+    those files.
 
   The decision a run writes for a finding a writer left names the entry to add.
 - **A run fixes what it grew:** once the plan's last phase has merged, the run loop appends a

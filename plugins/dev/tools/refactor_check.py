@@ -19,8 +19,10 @@ finding a writer left as it was. There are three kinds, each by the
   match in the spec repo, whose physical lines are more than `max_lines`.
 - **`function_complexity`**, a function of the repo whose cognitive
   complexity, as qlty counts it, is at or over `function_complexity`.
-- **`identical_code`**, the same code in two or more places of the repo, as
-  qlty finds it: one finding for each group of copies.
+- **`identical_code`**, the same code in two or more places of one app of the
+  repo, as qlty finds it: one finding for each app with copies of a group, of
+  its own copies alone. The apps are those `kc project list` gives
+  (`repo_apps.py`), and a repo with no manifest is one app.
 
 A file the project's `[[file_classes]]` class as `generated` is left out of
 all three, the rules tried in the file's order and the first that matches
@@ -46,7 +48,7 @@ The command counts for the repo at `--root`, by default the git toplevel of
 the directory it is run from, and prints one `describe` line per finding.
 It exits 0 when it finds nothing, 1 when it finds something, and 2 when it
 cannot count: a config that does not load, or a CheckError, whose message
-goes to stderr with what git or qlty said, and its fix where it has one.
+goes to stderr with what git, kc or qlty said, and its fix where it has one.
 
 The check reads the config when it is called, not when its caller started: a
 slice whose last phase adds the table is checked by its own run.
@@ -66,8 +68,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import kc_environment  # noqa: E402
 import labeller_files  # noqa: E402
 import project_config  # noqa: E402
+from loop_errors import Bailout  # noqa: E402
+from repo_apps import RepoApps  # noqa: E402
 
 # Where a finding's file is: the repo the check was called for, or its spec
 # repo. A finding's `path` is relative to that repo's root.
@@ -102,15 +107,21 @@ QLTY_IDENTICAL = "identical-code"
 # qlty's other smells, which the check switches off.
 QLTY_OFF = ("file_complexity", "similar_code", "boolean_logic",
             "nested_control_flow", "function_parameters", "return_statements")
+# The fix of the CheckError where kc cannot list the repo's components.
+COMPONENTS_FIX = (f"Correct `{kc_environment.MANIFEST_REL}` so that `kc "
+                  "project list` gives the components: the check looks for "
+                  "identical code within each app, and their names and "
+                  "folders say which apps there are.")
 # What the check keeps of what git or qlty said, for a CheckError's output.
 SAID_LIMIT = 4000
 
 
 class CheckError(Exception):
     """The check could not count: git refused a glob of the table, the spec
-    repo is not there, or qlty is not there or could not run. Its message is
-    operator-facing and names the key to fix; `output` is what git or qlty said,
-    verbatim; `fix`, where set, is what fixes it."""
+    repo is not there, kc could not list the components, or qlty is not there
+    or could not run. Its message is operator-facing and names the key to fix;
+    `output` is what git, kc or qlty said, verbatim; `fix`, where set, is what
+    fixes it."""
 
     def __init__(self, message: str, output: str = "", *, fix: str = ""):
         super().__init__(message)
@@ -719,13 +730,24 @@ def _functions(issues: list[dict], keep: set[str],
     return sorted(found, key=lambda f: (f.path, f.line, f.function))
 
 
-def _identical(issues: list[dict], keep: set[str],
-               table: project_config.Refactor) -> list[Finding]:
-    """One finding per group of copies: qlty reports a group of N copies as
-    N issues, one at each copy with the others beside it, and the group is
-    its structural hash, or its locations where it has none."""
-    if not table.identical_code:
-        return []
+def _repo_apps(root: Path) -> RepoApps:
+    """The apps of the repo at `root`, the root app alone where it has no
+    manifest. CheckError where kc cannot list the components of one it has."""
+    if not (root / kc_environment.MANIFEST_REL).is_file():
+        return RepoApps({}, root)
+    try:
+        return RepoApps(kc_environment.load_project_dirs(root), root)
+    except (Bailout, OSError) as e:
+        raise CheckError(f"kc could not list the components of {root}.",
+                         getattr(e, "details", "") or str(e),
+                         fix=COMPONENTS_FIX) from None
+
+
+def _copy_groups(issues: list[dict]) -> list[dict]:
+    """The groups of copies in qlty's `issues`, each its `copies`, the value
+    qlty gave at each and at most, and the bar. qlty reports a group of N
+    copies as N issues, one at each copy with the others beside it, and the
+    group is its structural hash, or its locations where it has none."""
     groups: dict[tuple, dict] = {}
     for issue in issues:
         if issue.get("ruleKey") != QLTY_IDENTICAL:
@@ -749,40 +771,65 @@ def _identical(issues: list[dict], keep: set[str],
             group["values"][here] = value
         group["value"] = max(group["value"], value)
         group["bar"] = group["bar"] or _int(props.get("threshold"))
+    return list(groups.values())
+
+
+def _within_apps(copies: list[tuple[str, int, int]],
+                 apps: RepoApps) -> list[list[tuple[str, int, int]]]:
+    """One group's `copies` as each app with two or more of them has them,
+    and once where two apps hold the same ones."""
+    of_app: dict[str, list[tuple[str, int, int]]] = {}
+    for copy in copies:
+        for app in apps.apps_of(copy[0]):
+            of_app.setdefault(app, []).append(copy)
+    found = []
+    for mine in of_app.values():
+        if len(mine) > 1 and mine not in found:
+            found.append(mine)
+    return found
+
+
+def _identical(issues: list[dict], keep: set[str], apps: RepoApps,
+               table: project_config.Refactor) -> list[Finding]:
+    """One finding per group of copies and app that has two or more of them,
+    less the ones whose files `allow` names."""
     allowed = {entry[1] for entry in table.allow
                if entry[0] == project_config.ALLOW_IDENTICAL}
     found = []
-    for group in groups.values():
-        copies = sorted(c for c in group["copies"] if c[0] in keep)
-        if len(copies) < 2:
-            continue
-        if tuple(sorted({path for path, _, _ in copies})) in allowed:
-            continue
-        (path, line, end), *rest = copies
-        found.append(Finding(
-            repo=REPO, path=path, kind=IDENTICAL_CODE,
-            value=group["values"].get((path, line, end), group["value"]),
-            bar=group["bar"], line=line, end=end,
-            others=tuple(f"{p}:{s}-{e}" for p, s, e in rest)))
+    for group in _copy_groups(issues):
+        kept = sorted(c for c in group["copies"] if c[0] in keep)
+        for copies in _within_apps(kept, apps):
+            if tuple(sorted({path for path, _, _ in copies})) in allowed:
+                continue
+            (path, line, end), *rest = copies
+            found.append(Finding(
+                repo=REPO, path=path, kind=IDENTICAL_CODE,
+                value=group["values"].get((path, line, end), group["value"]),
+                bar=group["bar"], line=line, end=end,
+                others=tuple(f"{p}:{s}-{e}" for p, s, e in rest)))
     return sorted(found, key=lambda f: (f.path, f.line, f.others))
 
 
 def _smells(root: Path, cfg: project_config.ProjectConfig,
             generated) -> list[Finding]:
     """qlty's two smells in the repo at `root`, by its `[refactor]` table:
-    the functions at or over the bar, then the groups of identical code,
-    each in path and line order, of the files the line count would take — a
-    file git tracks, no migration, not generated — less what `allow`
-    allows."""
+    the functions at or over the bar, then the identical code within each
+    app, each in path and line order, of the files the line count would
+    take — a file git tracks, no migration, not generated — less what
+    `allow` allows. kc is asked for the apps only where the table has the
+    check look for identical code."""
     if _find_qlty() is None:
         raise CheckError(QLTY_MISSING, fix=QLTY_MISSING_FIX)
+    apps = _repo_apps(root) if cfg.refactor.identical_code else None
     _write_qlty_config(root, cfg)
     issues = _qlty_issues(root)
     keep = {name for name in _git_files(root, (), cfg.migration_paths,
                                         "paths", table="migrations")
             if not generated(name)}
-    return (_functions(issues, keep, cfg.refactor)
-            + _identical(issues, keep, cfg.refactor))
+    found = _functions(issues, keep, cfg.refactor)
+    if apps is not None:
+        found += _identical(issues, keep, apps, cfg.refactor)
+    return found
 
 
 def check(root: Path, *, spec_root: Path | None = None) -> list[Finding]:

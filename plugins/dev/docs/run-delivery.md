@@ -175,8 +175,8 @@ what the repo installs, and the full test run is made again there. It does so
   inside that wait.
 
 It leaves a repo's origin out where taking it is a session's work. A rebase or a merge that
-conflicts is aborted. New migrations on both sides are left before anything moves, since the slice's
-may have to be renumbered; the driver knows one by `[migrations]` alone, so a project that has
+conflicts is aborted. New migrations of one app on both sides are left before anything moves, since the
+slice's may have to be renumbered; the driver knows one by `[migrations]` alone, so a project that has
 migrations and names none gets its origin taken over them, which preflight warns of. So is what a
 phase's start leaves, a dirty tree or a base checked out elsewhere. A base left is not tried again
 until one of its two sides moves. Passed over are a repo the plan holds, and one whose base has no

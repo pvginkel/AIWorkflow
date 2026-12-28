@@ -4,6 +4,8 @@ The subject is `refactor_check.check` over real git repos in a temporary
 directory, and the text its callers build a phase and an entry from. qlty is
 faked: the module's `_find_qlty` and `_run_qlty` are replaced, or a fake
 `qlty` stands first on PATH, or a PATH holds none; the real one is never run.
+kc is faked the same two ways, by `kc_environment.load_project_dirs` or a `kc`
+on PATH.
 
 Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_refactor_check.py` or via pytest.
 """
@@ -21,7 +23,10 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
+import kc_environment  # noqa: E402
 import refactor_check  # noqa: E402
+from testkit_driver import Bailout, patched  # noqa: E402
+from testkit_gate import apps_components  # noqa: E402
 
 project_config = refactor_check.project_config
 
@@ -639,6 +644,123 @@ def test_allow_lets_a_function_and_a_group_of_copies_stand():
             ("identical_code", "a.py", "", 90)]
 
 
+# A repo whose manifest gives several apps, with the files the copies are in.
+MANIFEST = str(kc_environment.MANIFEST_REL)
+CORE_API, CORE_WEB, CORE_LIB = ("apps/core/backend/api.py",
+                                "apps/core/frontend/web.py",
+                                "apps/core/libs/lib.py")
+CORE_DOCS = "apps/core/docs/build.py"
+PROJECTS_API, PROJECTS_DB = ("apps/projects/backend/api.py",
+                             "apps/projects/backend/db.py")
+ROOT_LIB, ROOT_SCRIPT = "libs/pilot-ui/lib.py", "scripts/tool.py"
+APPS_FILES = {MANIFEST: "projects: {}\n", **dict.fromkeys(
+    (CORE_API, CORE_WEB, CORE_LIB, CORE_DOCS, PROJECTS_API, PROJECTS_DB,
+     ROOT_LIB, ROOT_SCRIPT), 4)}
+
+
+def of_apps(issues, *, table="", components=apps_components):
+    """What the check finds of `issues` in that repo, `table` added to its
+    `[refactor]` table and kc listing `components`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp) / "app", APPS_FILES)
+        config(root, QLTY_RC + table)
+        with qlty(issues), patched(kc_environment,
+                                   load_project_dirs=components):
+            return refactor_check.check(root)
+
+
+def test_identical_code_is_looked_for_within_each_app():
+    """A group of copies is cut by app, by where each file sits: an app with
+    two or more has a finding of its own copies, and one copy in each of two
+    apps is none. The root app's copies count among themselves, and a file in
+    an app's folder outside its components is the app's."""
+    findings = of_apps([
+        *identical_issues([(CORE_API, 1), (PROJECTS_API, 1)], digest="1"),
+        *identical_issues([(CORE_API, 40), (PROJECTS_API, 40), (CORE_LIB, 1),
+                           (PROJECTS_DB, 1), (ROOT_LIB, 1)], digest="2"),
+        *identical_issues([(CORE_WEB, 1), (CORE_DOCS, 1), (ROOT_LIB, 40)],
+                          digest="3"),
+        *identical_issues([(ROOT_LIB, 80), (ROOT_SCRIPT, 1), (CORE_WEB, 40)],
+                          digest="4"),
+        function_issue(PROJECTS_API, "handle", 41)])
+    assert smells(findings) == [
+        ("function_complexity", PROJECTS_API, "handle", 10, 90, (), 41, 35),
+        ("identical_code", CORE_API, "", 40, 67, (f"{CORE_LIB}:1-28",), 28, 15),
+        ("identical_code", PROJECTS_API, "", 40, 67, (f"{PROJECTS_DB}:1-28",),
+         28, 15),
+        ("identical_code", ROOT_LIB, "", 80, 107, (f"{ROOT_SCRIPT}:1-28",),
+         28, 15)]
+    core = findings[1]
+    for text in (refactor_check.describe(core), refactor_check.waiver(core),
+                 refactor_check.phase_text([core]),
+                 str(refactor_check.left_over(core))):
+        assert CORE_LIB in text and "apps/projects" not in text \
+            and ROOT_LIB not in text
+
+
+def test_a_repo_whose_names_have_no_colon_is_one_app():
+    issues = identical_issues([(CORE_API, 1), (PROJECTS_API, 1), (ROOT_LIB, 1)])
+    [finding] = of_apps(issues, components=lambda cwd: {
+        "root": cwd, "backend": cwd / "apps/core/backend",
+        "web": cwd / "apps/projects"})
+    assert (finding.path, finding.others) == (
+        CORE_API, (f"{PROJECTS_API}:1-28", f"{ROOT_LIB}:1-28"))
+
+
+def test_copies_that_two_apps_hold_alike_are_one_finding():
+    """Two apps with a component each in one folder both hold its files."""
+    [finding] = of_apps(
+        identical_issues([(PROJECTS_API, 1), (PROJECTS_DB, 1)]),
+        components=lambda cwd: {
+            **apps_components(cwd), "reports:jobs": cwd / "apps/projects/backend"})
+    assert (finding.path, finding.others) == (PROJECTS_API,
+                                              (f"{PROJECTS_DB}:1-28",))
+
+
+def test_allow_is_held_against_the_copies_of_one_app():
+    """An entry of one app's files lets its copies stay, wherever else the
+    group has some; one that names another app's file too lets none."""
+    issues = identical_issues([(CORE_API, 1), (CORE_LIB, 1), (PROJECTS_API, 1),
+                               (PROJECTS_DB, 1)])
+    for files, left in (((CORE_API, CORE_LIB), [PROJECTS_API]),
+                        ((CORE_API, CORE_LIB, PROJECTS_API, PROJECTS_DB),
+                         [CORE_API, PROJECTS_API])):
+        findings = of_apps(issues, table="allow = [{ identical = "
+                                         f"{json.dumps(files)} }}]\n")
+        assert [f.path for f in findings] == left
+
+
+def test_a_manifest_kc_cannot_list_is_an_error_where_identical_code_is_on():
+    """Said before qlty runs, with kc's own words; with the kind off, and in a
+    repo with no manifest, kc is not asked."""
+    def refuses(cwd):
+        raise Bailout("protocol_failure", details="yaml: line 3: did not find")
+
+    def missing(cwd):
+        raise FileNotFoundError("no such file: 'kc'")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp) / "app", {MANIFEST: "projects: [\n", "a.py": 4,
+                                        "b.py": 4})
+        issues = identical_issues([("a.py", 1), ("b.py", 1)])
+        config(root, QLTY_RC)
+        for lists, said in ((refuses, "yaml: line 3: did not find"),
+                            (missing, "no such file: 'kc'")):
+            with qlty(issues) as calls, \
+                    patched(kc_environment, load_project_dirs=lists):
+                e = cannot_count(root)
+            assert calls == ["which"]
+            assert str(e) == f"kc could not list the components of {root}."
+            assert (e.output, e.fix) == (said, refactor_check.COMPONENTS_FIX)
+            assert "`.kubecoder/project.yaml`" in e.fix
+        with qlty(issues), patched(kc_environment, load_project_dirs=refuses):
+            config(root, QLTY_RC + "identical_code = false\n")
+            assert refactor_check.check(root) == []
+            config(root, QLTY_RC)
+            (root / MANIFEST).unlink()
+            assert [f.path for f in refactor_check.check(root)] == ["a.py"]
+
+
 def test_the_findings_come_lines_first_then_functions_then_copies_then_spec():
     with tempfile.TemporaryDirectory() as tmp:
         repo(Path(tmp) / "Specs", {"design/big.md": 30})
@@ -760,6 +882,24 @@ def test_the_command_that_cannot_count_prints_the_checks_fix():
         assert (code, out) == (2, ""), (code, out, err)
         assert err.splitlines() == [refactor_check.QLTY_MISSING,
                                     refactor_check.QLTY_MISSING_FIX], err
+
+
+def test_the_command_says_what_kc_said_of_a_manifest_it_cannot_list():
+    with tempfile.TemporaryDirectory() as tmp:
+        bin_dir = Path(tmp) / "bin"
+        bin_dir.mkdir()
+        fake_tool(bin_dir, "kc", 'echo "no component: $*" >&2\nexit 1\n')
+        fake_tool(bin_dir, "qlty", 'printf "\\n[]\\n"\n')
+        root = repo(Path(tmp) / "app", {MANIFEST: "projects: [\n", "a.py": 4})
+        config(root, QLTY_RC)
+        with on_path(bin_dir):
+            code, out, err = cli(cwd=root)
+        assert (code, out) == (2, ""), (code, out, err)
+        assert err.splitlines() == [
+            f"kc could not list the components of {root.resolve()}.",
+            "`kc project list --output=json` failed (rc=1): no component: "
+            "project list --output=json", refactor_check.COMPONENTS_FIX], err
+
 
 if __name__ == "__main__":
     _tests = [v for k, v in sorted(globals().items())
