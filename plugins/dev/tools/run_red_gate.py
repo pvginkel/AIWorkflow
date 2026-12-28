@@ -9,6 +9,7 @@ and its other parts through `self`.
 """
 
 import copy
+from collections.abc import Callable
 from pathlib import Path
 
 import over_a_stop
@@ -72,21 +73,8 @@ class RunRedGate:
                     if ps.pop("gate_fix_open", None) is not None:
                         self._save_state()
                     return
-                writer = self._reattach_round("code-writer", phase.id) is not None
-                reopened = (not writer and ps["gate_fix_rounds"] > 0
-                            and ps.get("gate_fix_open") == ps["gate_fix_rounds"])
-                if ps["gate_fix_rounds"] >= GATE_FIX_CAP \
-                        and not (writer or reopened):
-                    raise Bailout(
-                        "gate_red", phase=phase.id,
-                        details=f"gate still red after {GATE_FIX_CAP} gate-fix "
-                                f"rounds (latest output: {gate_log})",
-                    )
-                if not (writer or reopened):
-                    ps["gate_fix_rounds"] += 1
-                    ps["gate_fix_open"] = ps["gate_fix_rounds"]
-                r = ps["gate_fix_rounds"]
-                self._save_state()
+                r, writer, reopened = self._bank_gate_fix(phase.id, ps,
+                                                          gate_log)
                 if writer:
                     m = self._measurement_of(ps, r)
                 else:
@@ -104,51 +92,93 @@ class RunRedGate:
                         return
                 over_a_stop.in_a_gate(self, target.work_root, stood)
             if not writer:
-                fixer = self._gate_fixer(phase, ps, outputs, target,
-                                         merge_base, branch, where, r, m)
-                passes = (fixer["as"] == "blocked" and self._passes_again(
-                    phase.id, ps, outputs, target, merge_base, m))
-                if passes:
-                    self._report_blocked_gate(phase.id, target, m)
-                ps.pop("gate_fix_open", None)
-                self._save_state()
-                if passes:
+                fixed = self._fix_red_gate(phase, ps, outputs, target,
+                                           merge_base, branch, where, r, m)
+                if fixed == "passes":
                     return
-                if fixer["as"] == "clean":
+                if fixed == "clean":
                     continue
-                if fixer["as"] == "blocked":
-                    again = m["logs"].get("passes")
-                    raise Bailout(
-                        "blocked", phase=phase.id,
-                        details=fixer["summary"] + (
-                            "\n\nThe gate ran once more on the same tree and "
-                            f"is red again (output: {again})." if again
-                            else ""))
-                self._why_next(f"P{phase.id}", "The gate went red: "
-                               + ", ".join(m["red"]))
-            red_cmds = (_ticked(m["red"]) if m
-                        else self._red_cmds(ps, target))
-            red_log = (m["logs"].get("gate") if m else None) or gate_log
-            measurement = (GATE_MEASUREMENT_LINE.format(text=m["text"])
-                           if m and m.get("text") else "")
-            fixer_line = self._fixer_line(m)
-            copied = self._copied_line(m)
-            copied_line = copied + "\n" if copied else ""
-            hint = (self._gate_hint(target, merge_base)
-                    + self._unrun_services_hint(target))
-            spawn_executor(lambda vp, _r=r, _log=red_log, _red=red_cmds,
-                           _mb=merge_base, _hint=hint, _m=measurement,
-                           _f=fixer_line, _c=copied_line:
-                           EXECUTOR_GATE_FIX_PROMPT.format(
-                               phase_id=phase.id, slice_name=self.slice_name,
-                               branch=branch, round=_r, cap=GATE_FIX_CAP,
-                               plan_path=self.plan_path, red_cmds=_red,
-                               gate_log=_log, merge_base=_mb,
-                               where=where, measurement=_m, fixer=_f,
-                               copied=_c, gate_hint=_hint, verdict_path=vp,
-                               pointers=self._pointers(target, phase.id)),
-                           "gate-fix")
+            spawn_executor(self._gate_fix_prompt(
+                phase.id, ps, target, merge_base, branch, where, r, m,
+                gate_log), "gate-fix")
             self._after_session_plan_check()
+
+    def _bank_gate_fix(self, phase_id: str, ps: dict,
+                       gate_log: Path | None) -> tuple[int, bool, bool]:
+        """The gate-fix round of a red gate, banked unless the round before a
+        stop goes on: (its number, whether its code-writer's round is
+        reattached, whether it died before its fix). Bails at the cap."""
+        writer = self._reattach_round("code-writer", phase_id) is not None
+        reopened = (not writer and ps["gate_fix_rounds"] > 0
+                    and ps.get("gate_fix_open") == ps["gate_fix_rounds"])
+        if ps["gate_fix_rounds"] >= GATE_FIX_CAP \
+                and not (writer or reopened):
+            raise Bailout(
+                "gate_red", phase=phase_id,
+                details=f"gate still red after {GATE_FIX_CAP} gate-fix "
+                        f"rounds (latest output: {gate_log})",
+            )
+        if not (writer or reopened):
+            ps["gate_fix_rounds"] += 1
+            ps["gate_fix_open"] = ps["gate_fix_rounds"]
+        self._save_state()
+        return ps["gate_fix_rounds"], writer, reopened
+
+    def _fix_red_gate(self, phase: Phase, ps: dict, outputs: Path,
+                      target: ResolvedTarget, merge_base: str, branch: str,
+                      where: str, r: int, m: dict) -> str:
+        """The test-fixer's part in gate-fix round `r`, over the red that `m`
+        measured: `clean`, the gate is to run again; `issues`, the code-writer
+        is next; `passes`, it is blocked and the gate is green on the same
+        tree. Any other `blocked` bails."""
+        fixer = self._gate_fixer(phase, ps, outputs, target,
+                                 merge_base, branch, where, r, m)
+        passes = (fixer["as"] == "blocked" and self._passes_again(
+            phase.id, ps, outputs, target, merge_base, m))
+        if passes:
+            self._report_blocked_gate(phase.id, target, m)
+        ps.pop("gate_fix_open", None)
+        self._save_state()
+        if passes:
+            return "passes"
+        if fixer["as"] == "blocked":
+            again = m["logs"].get("passes")
+            raise Bailout(
+                "blocked", phase=phase.id,
+                details=fixer["summary"] + (
+                    "\n\nThe gate ran once more on the same tree and "
+                    f"is red again (output: {again})." if again
+                    else ""))
+        if fixer["as"] != "clean":
+            self._why_next(f"P{phase.id}", "The gate went red: "
+                           + ", ".join(m["red"]))
+        return fixer["as"]
+
+    def _gate_fix_prompt(self, phase_id: str, ps: dict,
+                         target: ResolvedTarget, merge_base: str, branch: str,
+                         where: str, r: int, m: dict | None,
+                         gate_log: Path | None) -> Callable[[Path], str]:
+        """The prompt of gate-fix round `r`'s code-writer, by the path of its
+        verdict file. `m` is the round's measurement, None where it has none
+        on record."""
+        red_cmds = (_ticked(m["red"]) if m
+                    else self._red_cmds(ps, target))
+        red_log = (m["logs"].get("gate") if m else None) or gate_log
+        measurement = (GATE_MEASUREMENT_LINE.format(text=m["text"])
+                       if m and m.get("text") else "")
+        fixer_line = self._fixer_line(m)
+        copied = self._copied_line(m)
+        copied_line = copied + "\n" if copied else ""
+        hint = (self._gate_hint(target, merge_base)
+                + self._unrun_services_hint(target))
+        return lambda vp: EXECUTOR_GATE_FIX_PROMPT.format(
+            phase_id=phase_id, slice_name=self.slice_name,
+            branch=branch, round=r, cap=GATE_FIX_CAP,
+            plan_path=self.plan_path, red_cmds=red_cmds,
+            gate_log=red_log, merge_base=merge_base,
+            where=where, measurement=measurement, fixer=fixer_line,
+            copied=copied_line, gate_hint=hint, verdict_path=vp,
+            pointers=self._pointers(target, phase_id))
 
     def _passes_again(self, phase_id: str, ps: dict, outputs: Path,
                       target: ResolvedTarget, merge_base: str,

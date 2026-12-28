@@ -17,6 +17,7 @@ import subprocess
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 import debrief
 import kc_session
@@ -49,6 +50,25 @@ from role_verdicts import (
 from run_prompts import COMMIT_NUDGE_PROMPT, LOST_WAIT_PROMPT, VERDICT_NUDGE_PROMPT
 from spec_repo_push import pushing_after
 from step_lists import USAGE_HALT
+
+
+class Round(NamedTuple):
+    """A round as it was dispatched (`_dispatch_rounds`), the same for each of
+    its sessions. `round_` is its number, `shown` its role as an announcement
+    names it, and `label` what its log lines open with."""
+    role: str
+    cwd: Path
+    verdict_path: Path
+    phase_id: str | None
+    round_: int
+    agent: str | None
+    shown: str
+    label: str
+
+    @property
+    def name(self) -> str:
+        """Its phase, where it has one, and its role."""
+        return (f"P{self.phase_id} " if self.phase_id else "") + self.shown
 
 
 class RunSessions:
@@ -223,7 +243,7 @@ class RunSessions:
         """Run one round; return (verdict, session_id). `_dispatch_rounds`
         does the running — this is the ruling on what came back, and the
         round's one history row. `kind` is a code-writer round's kind
-        (`spawn_executor`), `cycle` a slice review's round over the work
+        (`_spawn_executor`), `cycle` a slice review's round over the work
         it reads (`_slice_review`); each rides the row
         (`_round_facts`).
 
@@ -288,86 +308,20 @@ class RunSessions:
             role, phase_id, prompt, verdict_path, label)
         facts = self._round_facts(role, kind,
                                   record if resume_session else None, cycle)
-        model, effort = MODELS[role]
-
-        def _valid(v: dict | None) -> bool:
-            return _verdict_valid(role, v)
-
-        def _note_session(sid: str) -> None:
-            self.log(f"{label} session {sid} — transcript "
-                     f"{_transcript_path(cwd, sid)}")
-            changed = self._add_conversation(sid)
-            in_flight = self.state.get("in_flight")
-            if in_flight and in_flight.get("session") != sid:
-                in_flight["session"] = sid
-                changed = True
-            if changed:
-                self._save_state()
+        rd = Round(role, cwd, verdict_path, phase_id, round_, agent, shown,
+                   label)
 
         nudged = False
         recoveries = 0
         carried_s = 0        # the round's seconds before a recovery resume
         while True:
-            verdict_path.unlink(missing_ok=True)
-            facts["started_at"] = facts["started_at"] or loop_basics._now_iso()
-            self.state["in_flight"] = {
-                "phase": phase_id, "role": role, "round": round_,
-                "verdict_path": str(verdict_path), "session": resume_session,
-                "plan": [p.id for p in self._plan_phases()], **facts,
-                **({"behind": self._reattach} if self._reattach else {}),
-            }
-            self._save_state()
-            # Pilot's halt stops the round before its session, with the
-            # in-flight record already on disk: the resume dispatches the
-            # round under the number it banked, as after an interrupt here.
-            self._halt_point(f"before the {label} session")
-
-            self.log(f"{label} session starting"
-                     + (" (resume)" if resume_session else ""))
-            self.announce((f"P{phase_id} " if phase_id else "") + shown
-                          + (f" r{round_}" if round_ else "")
-                          + (" (resume)" if resume_session else ""))
-
+            self._open_session(rd, facts, resume_session)
             t0 = time.monotonic()
             try:
-                self._assert_spec_on_base()
-                self._assert_current()
-                self._commit_own_entries(
-                    (f"P{phase_id} " if phase_id else "") + shown)
-                returncode, result = kc_session.run_kc_session(
-                    prompt=prompt,
-                    cwd=str(cwd),
-                    timeout=TIMEOUTS[role],
-                    agent=agent,
-                    model=model,
-                    effort=effort,
-                    resume_session=resume_session,
-                    extra_env=SPAWN_ENV,
-                    flags=spawn_flags(role, self.log),
-                    progress=lambda line: self._emit(f"    {label} {line}"),
-                    on_session=_note_session,
-                )
+                returncode, result = self._run_session(rd, prompt,
+                                                       resume_session)
             except subprocess.TimeoutExpired:
-                # A timed-out session is stuck, not crashed — never reattach.
-                # Its id was learned during the turn, so the salvaged round
-                # still names the conversation its transcript is under.
-                stuck = (self.state.get("in_flight") or {}).get("session")
-                self.state["in_flight"] = self._reattach
-                self._save_state()
-                # The verdict file is unlinked at every dispatch, so one
-                # present now was written by this round — the agent finished
-                # its work and the turn wedged after. Salvage it; the round
-                # is only lost when the verdict is missing or unparseable.
-                verdict = _read_json(verdict_path)
-                if not _valid(verdict):
-                    self._debrief(role, phase_id, round_,
-                                  TIMEOUTS[role] + carried_s, verdict)
-                    raise Bailout(
-                        "timeout", phase=phase_id,
-                        details=f"{role} exceeded {TIMEOUTS[role]}s",
-                    ) from None
-                self.log(f"{label} timed out after {TIMEOUTS[role]}s, but had "
-                         f"already written {verdict_path.name} — salvaged")
+                verdict, stuck = self._salvage_timeout(rd, carried_s)
                 duration_s = TIMEOUTS[role]
                 session_id = stuck or resume_session
                 returncode = 0
@@ -376,66 +330,173 @@ class RunSessions:
 
             session_id = result.session_id
             verdict = _read_json(verdict_path)
-            notice = None if _valid(verdict) else session_limit_notice(result)
-            if notice is not None:
-                # The account's window, not this agent's failure: record it,
-                # wait it out, and dispatch the same round again.
-                self.state["in_flight"] = self._reattach
-                self._record(phase_id, role, round_, "session_limit",
-                             notice.replace("\n", " ")[:200], session_id,
-                             duration_s,
-                             transcript=_transcript_path(cwd, session_id),
-                             dispatch=facts)
+            if _verdict_valid(role, verdict):
+                break
+            if self._waited_for_limit(rd, result, duration_s, facts):
                 # the redispatch is a row of its own, begun when it starts
                 facts = dict(facts, started_at=None)
-                self._wait_out_session_limit(notice, label)
                 continue
-            limit = None if _valid(verdict) else usage_limit_notice(result)
-            if limit is not None:
-                # Any other limit can hold for days: the run halts, and the
-                # in-flight record stays as an interrupt leaves it, so the
-                # resume takes the same round up under the number it banked,
-                # in the session it was in where its role reattaches.
-                raise UsageLimitHalt(f"in the {label} session", limit)
-            if _valid(verdict) or not session_id:
+            if not session_id:
                 break
 
-            # The session ended without a verdict. One nudge — but a nudge
-            # the harness swallows for its stopped-task bookkeeping is a
-            # session cut mid-wait (a sub-agent's or a backgrounded
-            # command's report died with the process), not one that forgot
-            # its verdict, and the verdict nudge's "do not start new work"
-            # leaves it no legal move. Such a session is resumed with the
-            # recovery prompt under the role's own timeout, so it can
-            # recover the lost report and finish; past LOST_WAIT_CAP the
-            # nudge falls back to its same-prompt retry.
-            outcomes = (f"; outcome must be one of {sorted(VERDICTS[role])}"
-                        if role in VERDICTS else "")
-            swallowed = self._nudge(
-                VERDICT_NUDGE_PROMPT.format(verdict_path=verdict_path,
-                                            outcomes=outcomes),
-                cwd, session_id, label, role,
-                retry=recoveries >= LOST_WAIT_CAP)
-            if swallowed and recoveries < LOST_WAIT_CAP:
+            recovery = self._ask_for_verdict(rd, session_id, recoveries)
+            if recovery is not None:
                 recoveries += 1
                 carried_s += duration_s
-                self.log(f"{label} nudge swallowed by the harness's "
-                         f"stopped-task recovery — the session was cut "
-                         f"mid-wait; resuming it to recover the lost report "
-                         f"and finish ({recoveries}/{LOST_WAIT_CAP})")
-                prompt = LOST_WAIT_PROMPT.format(verdict_path=verdict_path,
-                                                 outcomes=outcomes)
-                resume_session = session_id
+                prompt, resume_session = recovery, session_id
                 continue
             nudged = True
             verdict = _read_json(verdict_path)
-            if _valid(verdict):
+            if _verdict_valid(role, verdict):
                 returncode = 0  # the nudge completed the protocol
             break
 
         # The round's duration covers its recovery resumes too.
         return (returncode, verdict, session_id, duration_s + carried_s,
                 nudged, recoveries, facts)
+
+    def _open_session(self, rd: Round, facts: dict,
+                      resume_session: str | None) -> None:
+        """What comes before a session of the round `rd`: no verdict on disk
+        but the one it is to write, the in-flight record, Pilot's halt, and
+        the narration."""
+        rd.verdict_path.unlink(missing_ok=True)
+        facts["started_at"] = facts["started_at"] or loop_basics._now_iso()
+        self.state["in_flight"] = {
+            "phase": rd.phase_id, "role": rd.role, "round": rd.round_,
+            "verdict_path": str(rd.verdict_path), "session": resume_session,
+            "plan": [p.id for p in self._plan_phases()], **facts,
+            **({"behind": self._reattach} if self._reattach else {}),
+        }
+        self._save_state()
+        # Pilot's halt stops the round before its session, with the
+        # in-flight record already on disk: the resume dispatches the
+        # round under the number it banked, as after an interrupt here.
+        self._halt_point(f"before the {rd.label} session")
+
+        self.log(f"{rd.label} session starting"
+                 + (" (resume)" if resume_session else ""))
+        self.announce(rd.name
+                      + (f" r{rd.round_}" if rd.round_ else "")
+                      + (" (resume)" if resume_session else ""))
+
+    def _run_session(self, rd: Round, prompt: str,
+                     resume_session: str | None) -> tuple:
+        """One session of the round `rd`, fresh or resumed, with the checks
+        and the commit every dispatch opens with; `run_kc_session`'s answer.
+        Its id goes on the in-flight record as soon as it is known."""
+        def _note_session(sid: str) -> None:
+            self.log(f"{rd.label} session {sid} — transcript "
+                     f"{_transcript_path(rd.cwd, sid)}")
+            changed = self._add_conversation(sid)
+            in_flight = self.state.get("in_flight")
+            if in_flight and in_flight.get("session") != sid:
+                in_flight["session"] = sid
+                changed = True
+            if changed:
+                self._save_state()
+
+        model, effort = MODELS[rd.role]
+        self._assert_spec_on_base()
+        self._assert_current()
+        self._commit_own_entries(rd.name)
+        return kc_session.run_kc_session(
+            prompt=prompt,
+            cwd=str(rd.cwd),
+            timeout=TIMEOUTS[rd.role],
+            agent=rd.agent,
+            model=model,
+            effort=effort,
+            resume_session=resume_session,
+            extra_env=SPAWN_ENV,
+            flags=spawn_flags(rd.role, self.log),
+            progress=lambda line: self._emit(f"    {rd.label} {line}"),
+            on_session=_note_session,
+        )
+
+    def _salvage_timeout(self, rd: Round,
+                         carried_s: int) -> tuple[dict, str | None]:
+        """The verdict of the round `rd`'s session whose timeout is being
+        handled, and the session's id; the bail where it left no verdict.
+        `carried_s` is what the round's sessions before it took."""
+        # A timed-out session is stuck, not crashed — never reattach.
+        # Its id was learned during the turn, so the salvaged round
+        # still names the conversation its transcript is under.
+        stuck = (self.state.get("in_flight") or {}).get("session")
+        self.state["in_flight"] = self._reattach
+        self._save_state()
+        # The verdict file is unlinked at every dispatch, so one
+        # present now was written by this round — the agent finished
+        # its work and the turn wedged after. Salvage it; the round
+        # is only lost when the verdict is missing or unparseable.
+        verdict = _read_json(rd.verdict_path)
+        timeout = TIMEOUTS[rd.role]
+        if not _verdict_valid(rd.role, verdict):
+            self._debrief(rd.role, rd.phase_id, rd.round_,
+                          timeout + carried_s, verdict)
+            raise Bailout(
+                "timeout", phase=rd.phase_id,
+                details=f"{rd.role} exceeded {timeout}s",
+            ) from None
+        self.log(f"{rd.label} timed out after {timeout}s, but had "
+                 f"already written {rd.verdict_path.name} — salvaged")
+        return verdict, stuck
+
+    def _waited_for_limit(self, rd: Round, result, duration_s: int,
+                          facts: dict) -> bool:
+        """Whether a session of the round `rd` that left no verdict ended at
+        the account's session limit, which is then waited out: the same round
+        is dispatched again. Any other limit halts the run."""
+        notice = session_limit_notice(result)
+        if notice is not None:
+            # The account's window, not this agent's failure: record it,
+            # wait it out, and dispatch the same round again.
+            self.state["in_flight"] = self._reattach
+            self._record(rd.phase_id, rd.role, rd.round_, "session_limit",
+                         notice.replace("\n", " ")[:200], result.session_id,
+                         duration_s,
+                         transcript=_transcript_path(rd.cwd,
+                                                     result.session_id),
+                         dispatch=facts)
+            self._wait_out_session_limit(notice, rd.label)
+            return True
+        limit = usage_limit_notice(result)
+        if limit is not None:
+            # Any other limit can hold for days: the run halts, and the
+            # in-flight record stays as an interrupt leaves it, so the
+            # resume takes the same round up under the number it banked,
+            # in the session it was in where its role reattaches.
+            raise UsageLimitHalt(f"in the {rd.label} session", limit)
+        return False
+
+    def _ask_for_verdict(self, rd: Round, session_id: str,
+                         recoveries: int) -> str | None:
+        """The nudge to a session of the round `rd` that ended without a
+        verdict. None once it has been asked; the recovery prompt where the
+        session is to be resumed instead, `recoveries` times resumed before.
+
+        One nudge — but a nudge the harness swallows for its stopped-task
+        bookkeeping is a session cut mid-wait (a sub-agent's or a backgrounded
+        command's report died with the process), not one that forgot its
+        verdict, and the verdict nudge's "do not start new work" leaves it no
+        legal move. Such a session is resumed with the recovery prompt under
+        the role's own timeout, so it can recover the lost report and finish;
+        past LOST_WAIT_CAP the nudge falls back to its same-prompt retry."""
+        outcomes = (f"; outcome must be one of {sorted(VERDICTS[rd.role])}"
+                    if rd.role in VERDICTS else "")
+        swallowed = self._nudge(
+            VERDICT_NUDGE_PROMPT.format(verdict_path=rd.verdict_path,
+                                        outcomes=outcomes),
+            rd.cwd, session_id, rd.label, rd.role,
+            retry=recoveries >= LOST_WAIT_CAP)
+        if not swallowed or recoveries >= LOST_WAIT_CAP:
+            return None
+        self.log(f"{rd.label} nudge swallowed by the harness's "
+                 f"stopped-task recovery — the session was cut "
+                 f"mid-wait; resuming it to recover the lost report "
+                 f"and finish ({recoveries + 1}/{LOST_WAIT_CAP})")
+        return LOST_WAIT_PROMPT.format(verdict_path=rd.verdict_path,
+                                       outcomes=outcomes)
 
     def _rule_on_round(self, role: str, verdict: dict | None,
                        verdict_path: Path, cwd: Path, phase_id: str | None,

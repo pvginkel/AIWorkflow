@@ -11,6 +11,7 @@ and its other parts through `self`.
 import subprocess
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -36,6 +37,29 @@ from gate_output import _file_size, _last_line
 from kc_environment import unavailable_tool
 from loop_errors import Bailout
 from plan_rulings import Ruling
+
+
+@dataclass
+class GateRun:
+    """One run of a phase's gate (`_run_gate`): what it takes in, and what its
+    commands came to, in the order they ran."""
+    phase_id: str
+    target: ResolvedTarget
+    check: list[str] | None         # the spec check
+    argv: list[str] | None          # the Target's own test
+    migration: tuple | None         # `_migration_check`'s answer
+    touched: list[str] | None       # the components the phase's diff touches
+    gates: list                     # the gate rulings, for those components
+    accepts: list                   # the accept rulings on lint
+    selection: dict | None
+    log_path: Path
+    tree: str | None                # the tree it began on
+    runner: Callable | None         # `_earlier_runner`'s
+    reused: dict[str, str]          # a command not run: the run it stands on
+    projects: list[dict] = field(default_factory=list)   # `gate_projects`
+    # (outcome, tail), command by command
+    runs: list[tuple[str, str]] = field(default_factory=list)
+    first: int = 0   # the run whose tail the history row has where none is red
 
 
 class RunGate:
@@ -212,6 +236,64 @@ class RunGate:
         n = ps["gate_runs"]
         ps["gate_projects"] = None
         log_path = outputs / f"gate_r{n}.log"
+        selection = self._gate_selection(ps, target, merge_base, log_path,
+                                         rerun)
+        started = loop_basics._now_iso()
+        gate = self._gate_takes_in(phase_id, ps, target, merge_base, check,
+                                   argv, selection, log_path, rerun)
+        self.log(f"[P{phase_id}] gate #{n} running "
+                 + self._gate_opening(gate, rerun))
+        t0 = time.monotonic()
+        self._run_gate_cmds(gate)
+        duration_s = int(time.monotonic() - t0)
+        self._add_gate_figures(gate.projects)
+        gate_cmd = " ".join(argv or check)
+        ps["gate_cmd"] = gate_cmd
+        ps["gate_projects"] = gate.projects
+        outcome = self._gate_outcome(gate.projects)
+        # the first red command's tail, else the first command's, or the first
+        # component's where root declares no tests
+        tail = next((t for o, t in gate.runs if o == "red"),
+                    (gate.runs[gate.first:] or gate.runs)[0][1])
+        if outcome == "green":
+            ps["gate_green_commit"] = self.git("rev-parse", "HEAD",
+                                               root=target.work_root)
+            ps["gate_green_log"] = str(log_path)
+        tree = gate.tree
+        ended = self._tree_now(target.work_root) if tree else None
+        ps["gate_tree"] = tree if tree and ended == tree else None
+        self._note_greens(
+            target.git_root, tree,
+            [(cmd.split(), o, str(log_path)) for p in gate.projects
+             for cmd, o in gate_entry_cmds(p) if cmd not in gate.reused
+             and not (selection and is_test_cmd(cmd.split()))],
+            f"P{phase_id} gate r{n}", work_root=target.work_root,
+            ended=ended)
+        row = self._record(phase_id, "gate", n, outcome, tail, None,
+                           duration_s, extra=self._gate_row_extra(gate),
+                           started_at=started)
+        self._keep_gate(f"P{phase_id}_{'regate' if rerun else 'gate'}", row,
+                        log_path)
+        ran = self._gate_ran(gate.projects)
+        ran_text = "; ".join(ran) if len(ran) > 1 else gate_cmd
+        self.log(f"[P{phase_id}] gate #{n} → "
+                 f"{GATE_OUTCOME_LABELS[outcome]} ({duration_s}s, "
+                 f"{ran_text}) {tail[:120]}")
+        if outcome == "nothing_ran":
+            what = ("the repo" if self._is_root(target) else
+                    ", ".join(p["project"] for p in gate.projects
+                              if p["outcome"] == "nothing_ran"))
+            self.log(f"[P{phase_id}] {what} defines no tests — "
+                     "proceeding unverified, as with no gate")
+        return outcome != "red", log_path
+
+    def _gate_selection(self, ps: dict, target: ResolvedTarget,
+                        merge_base: str, log_path: Path,
+                        rerun: dict | None) -> dict | None:
+        """The selection the gate's tests run over, kept on the phase: the
+        red gate's own for a `rerun`, else one written for this gate
+        (`_write_selection`), and none where the repo's gates do not
+        select."""
         selection = (rerun.get("selection") if rerun else
                      self._write_selection(ps, target, merge_base, log_path))
         if selection:
@@ -219,7 +301,15 @@ class RunGate:
         else:
             ps.pop("gate_selection", None)
         self._save_state()
-        started = loop_basics._now_iso()
+        return selection
+
+    def _gate_takes_in(self, phase_id: str, ps: dict, target: ResolvedTarget,
+                       merge_base: str, check: list[str] | None,
+                       argv: list[str] | None, selection: dict | None,
+                       log_path: Path, rerun: dict | None) -> GateRun:
+        """The gate as it is about to run: the components it takes in beside
+        the Target and the rulings that hold for them, the migration check,
+        the tree it runs on, and what stands there for a command."""
         touched = (self._touched_components(phase_id, target, merge_base)
                    if self._gates_touched(target) else None)
         gates = ([(r, t) for r, t in self._current_rulings()
@@ -234,8 +324,16 @@ class RunGate:
         tree = self._tree_now(target.work_root)
         runner = (self._earlier_runner(phase_id, target, tree, reused, rerun)
                   if tree or (rerun and rerun.get("measured")) else None)
+        return GateRun(phase_id, target, check, argv, migration, touched,
+                       gates, accepts, selection, log_path, tree, runner,
+                       reused)
+
+    def _gate_opening(self, gate: GateRun, rerun: dict | None) -> str:
+        """What the narration says a gate is about to run."""
+        check, argv = gate.check, gate.argv
+        migration, selection = gate.migration, gate.selection
         also = (f", and for the components the phase's diff touches: "
-                f"{', '.join(touched)}" if touched else "")
+                f"{', '.join(gate.touched)}" if gate.touched else "")
         if migration is not None:
             also += (f", then the migration check for the {len(migration[1])} "
                      f"migration(s) the phase adds: `{self.cfg.migration_check}`"
@@ -245,67 +343,80 @@ class RunGate:
                      f"`{self.cfg.migration_check}`")
         running = ", then ".join(
             " ".join(a) for a in (check, argv, argv and lint_twin(argv)) if a)
-        self.log(f"[P{phase_id}] gate #{n} running ({running})" + also
-                 + (f" — the re-gate of {rerun['run']}'s red" if rerun
-                    else "")
-                 + (f" — its tests a selection, by {selection['changed']} "
-                    f"and {selection['named']}" if selection else "")
-                 + (", the paths that differ from origin's "
-                    f"{selection['origin'][:12]}, which the phase merged"
-                    if selection and selection.get("origin") else ""))
-        t0 = time.monotonic()
-        projects: list[dict] = []
-        runs: list[tuple[str, str]] = []   # (outcome, tail), command by command
-        first = 0   # the run whose tail the history row has where none is red
+        return (f"({running})" + also
+                + (f" — the re-gate of {rerun['run']}'s red" if rerun
+                   else "")
+                + (f" — its tests a selection, by {selection['changed']} "
+                   f"and {selection['named']}" if selection else "")
+                + (", the paths that differ from origin's "
+                   f"{selection['origin'][:12]}, which the phase merged"
+                   if selection and selection.get("origin") else ""))
+
+    def _run_gate_cmds(self, gate: GateRun) -> None:
+        """The gate's commands, each in its turn, into its log: the spec
+        check, the Target's own and its components', the migration check."""
         self._gate_counts = {}
         self._gate_named = {}
         self._gate_kept = {}
         self._gate_dirs = None
-        with open(log_path, "w") as log_file:
-            if check is not None:
-                log_file.write(f"=== the spec check: `{' '.join(check)}` "
-                               "===\n")
-                runs.append(self._gate_cmd_outcome(
-                    phase_id, check, target, log_file, log_path, runner,
-                    kc=False))
-                projects.append({"project": SPEC_CHECK_NAME,
-                                 "cmd": " ".join(check),
-                                 "outcome": runs[-1][0]})
-            if argv is not None:
-                if check is not None:
-                    log_file.write(f"\n=== `{' '.join(argv)}` from "
-                                   f"{target.gate_cwd} ===\n")
-                lint = lint_twin(argv)
-                argv, outcome = self._gate_target_verb(
-                    phase_id, argv, target, log_file, log_path, runner, runs,
-                    selection=selection)
-                lint, lint_outcome = self._gate_target_verb(
-                    phase_id, lint, target, log_file, log_path, runner, runs,
-                    accepts=accepts)
-                projects.append({"project": target.name,
-                                 "cmd": " ".join(argv), "outcome": outcome,
-                                 "lint": {"cmd": " ".join(lint),
-                                          "outcome": lint_outcome}})
-                # root's lint fell back to the bare command, and it ran:
-                # every component's, a touched one's too (AIWF-154)
-                bare_lint = (self._is_root(target) and lint == REPO_LINT_ARGV
-                             and lint_outcome != "accepted")
-                # root declares no tests: every component's are its gate
-                whole = (self._other_components(phase_id, target)
-                         if outcome == "nothing_ran" and self._is_root(target)
-                         else [])
-                if whole:   # a suite's tail is the row's, not that
-                    first = len(runs)
-                for component in whole or touched or ():
-                    projects.append(self._gate_component(
-                        phase_id, component, target, gates, accepts,
-                        log_file, log_path, runner, runs, bare_lint,
-                        selection, component in (touched or ()), bool(whole)))
-            if migration is not None:
-                projects.append(self._gate_migration_check(
-                    phase_id, migration, target, log_file, log_path, runner,
-                    runs))
-        duration_s = int(time.monotonic() - t0)
+        with open(gate.log_path, "w") as log_file:
+            if gate.check is not None:
+                self._gate_spec_check(gate, log_file)
+            if gate.argv is not None:
+                self._gate_suites(gate, log_file)
+            if gate.migration is not None:
+                gate.projects.append(self._gate_migration_check(
+                    gate.phase_id, gate.migration, gate.target, log_file,
+                    gate.log_path, gate.runner, gate.runs))
+
+    def _gate_spec_check(self, gate: GateRun, log_file) -> None:
+        """The plugin's spec check, the first command of a gate on the spec
+        repo."""
+        cmd = " ".join(gate.check)
+        log_file.write(f"=== the spec check: `{cmd}` ===\n")
+        gate.runs.append(self._gate_cmd_outcome(
+            gate.phase_id, gate.check, gate.target, log_file, gate.log_path,
+            gate.runner, kc=False))
+        gate.projects.append({"project": SPEC_CHECK_NAME, "cmd": cmd,
+                              "outcome": gate.runs[-1][0]})
+
+    def _gate_suites(self, gate: GateRun, log_file) -> None:
+        """The Target's test and lint, then those of the components beside
+        it."""
+        phase_id, target, log_path = gate.phase_id, gate.target, gate.log_path
+        touched = gate.touched
+        if gate.check is not None:
+            log_file.write(f"\n=== `{' '.join(gate.argv)}` from "
+                           f"{target.gate_cwd} ===\n")
+        argv, outcome = self._gate_target_verb(
+            phase_id, gate.argv, target, log_file, log_path, gate.runner,
+            gate.runs, selection=gate.selection)
+        lint, lint_outcome = self._gate_target_verb(
+            phase_id, lint_twin(gate.argv), target, log_file, log_path,
+            gate.runner, gate.runs, accepts=gate.accepts)
+        gate.projects.append({"project": target.name,
+                              "cmd": " ".join(argv), "outcome": outcome,
+                              "lint": {"cmd": " ".join(lint),
+                                       "outcome": lint_outcome}})
+        # root's lint fell back to the bare command, and it ran:
+        # every component's, a touched one's too (AIWF-154)
+        bare_lint = (self._is_root(target) and lint == REPO_LINT_ARGV
+                     and lint_outcome != "accepted")
+        # root declares no tests: every component's are its gate
+        whole = (self._other_components(phase_id, target)
+                 if outcome == "nothing_ran" and self._is_root(target)
+                 else [])
+        if whole:   # a suite's tail is the row's, not that
+            gate.first = len(gate.runs)
+        for component in whole or touched or ():
+            gate.projects.append(self._gate_component(
+                phase_id, component, target, gate.gates, gate.accepts,
+                log_file, log_path, gate.runner, gate.runs, bare_lint,
+                gate.selection, component in (touched or ()), bool(whole)))
+
+    def _add_gate_figures(self, projects: list[dict]) -> None:
+        """What each test's own output counted, and the folders a red one's
+        results were copied into, on its entry in `projects`."""
         for p in projects:
             if p["project"] in (SPEC_CHECK_NAME, MIGRATION_CHECK_NAME):
                 continue
@@ -313,64 +424,45 @@ class RunGate:
                 p["test_counts"] = counts
             if kept := self._gate_kept.get(p["cmd"]):
                 p["artifacts"] = kept
-        gate_cmd = " ".join(argv or check)
-        ps["gate_cmd"] = gate_cmd
-        ps["gate_projects"] = projects
+
+    @staticmethod
+    def _gate_outcome(projects: list[dict]) -> str:
+        """What the gate comes to, from its `projects`."""
         # A lint reds the gate and does nothing else: its green never makes
         # a gate green whose tests ran nothing, and its nothing-ran is a
         # project with no lint to run. The migration check is the same.
         tests = [p["outcome"] for p in projects
                  if p["project"] != MIGRATION_CHECK_NAME]
         everything = [o for p in projects for _, o in gate_entry_cmds(p)]
-        outcome = ("red" if "red" in everything
-                   else "green" if "green" in tests else "nothing_ran")
-        # the first red command's tail, else the first command's, or the first
-        # component's where root declares no tests
-        tail = next((t for o, t in runs if o == "red"),
-                    (runs[first:] or runs)[0][1])
-        # every test that was run, and every lint that ran green or red
-        ran = [f"{cmd} {GATE_OUTCOME_LABELS[o]}"
-               for p in projects for i, (cmd, o) in enumerate(gate_entry_cmds(p))
-               if o in ("green", "red") or (i == 0 and o == "nothing_ran")]
-        ran_text = "; ".join(ran) if len(ran) > 1 else gate_cmd
-        if outcome == "green":
-            ps["gate_green_commit"] = self.git("rev-parse", "HEAD",
-                                               root=target.work_root)
-            ps["gate_green_log"] = str(log_path)
-        ended = self._tree_now(target.work_root) if tree else None
-        ps["gate_tree"] = tree if tree and ended == tree else None
-        self._note_greens(
-            target.git_root, tree,
-            [(cmd.split(), o, str(log_path)) for p in projects
-             for cmd, o in gate_entry_cmds(p) if cmd not in reused
-             and not (selection and is_test_cmd(cmd.split()))],
-            f"P{phase_id} gate r{n}", work_root=target.work_root,
-            ended=ended)
-        extra = {"projects": projects}
-        selected = [p["cmd"] for p in projects
-                    if selection and is_test_cmd(p["cmd"].split())
-                    and p["cmd"] not in reused
+        return ("red" if "red" in everything
+                else "green" if "green" in tests else "nothing_ran")
+
+    @staticmethod
+    def _gate_ran(projects: list[dict]) -> list[str]:
+        """Every test that was run, and every lint that ran green or red, each
+        with its outcome in words."""
+        return [f"{cmd} {GATE_OUTCOME_LABELS[o]}"
+                for p in projects
+                for i, (cmd, o) in enumerate(gate_entry_cmds(p))
+                if o in ("green", "red") or (i == 0 and o == "nothing_ran")]
+
+    @staticmethod
+    def _gate_row_extra(gate: GateRun) -> dict:
+        """What the gate's history row has beside its outcome: its projects,
+        the commands that ran over a selection, and those an earlier run stood
+        for."""
+        extra = {"projects": gate.projects}
+        selected = [p["cmd"] for p in gate.projects
+                    if gate.selection and is_test_cmd(p["cmd"].split())
+                    and p["cmd"] not in gate.reused
                     and p["outcome"] in ("green", "red")]
         if selected:
             extra["selection"] = {
-                "repo": str(Path(target.git_root).resolve()),
-                "cmds": selected, **selection}
-        if reused:
-            extra["reused"] = reused
-        row = self._record(phase_id, "gate", n, outcome, tail, None,
-                           duration_s, extra=extra, started_at=started)
-        self._keep_gate(f"P{phase_id}_{'regate' if rerun else 'gate'}", row,
-                        log_path)
-        self.log(f"[P{phase_id}] gate #{n} → "
-                 f"{GATE_OUTCOME_LABELS[outcome]} ({duration_s}s, "
-                 f"{ran_text}) {tail[:120]}")
-        if outcome == "nothing_ran":
-            what = ("the repo" if self._is_root(target) else
-                    ", ".join(p["project"] for p in projects
-                              if p["outcome"] == "nothing_ran"))
-            self.log(f"[P{phase_id}] {what} defines no tests — "
-                     "proceeding unverified, as with no gate")
-        return outcome != "red", log_path
+                "repo": str(Path(gate.target.git_root).resolve()),
+                "cmds": selected, **gate.selection}
+        if gate.reused:
+            extra["reused"] = gate.reused
+        return extra
 
     def _gate_target_verb(self, phase_id: str, argv: list[str],
                           target: ResolvedTarget, log_file, log_path: Path,

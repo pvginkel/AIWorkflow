@@ -67,6 +67,19 @@ class RunDiffSections:
         return stat, diff.rstrip("\n"), stubbed
 
     @staticmethod
+    def _diff_path(out_dir: Path, repo: str, used: set[str]) -> Path:
+        """Where `repo`'s diff file goes in `out_dir`: named for the repo,
+        and numbered where another of the files, whose names `used` has,
+        is."""
+        name = Path(repo).name or "repo"
+        n = 1
+        while name in used:
+            n += 1
+            name = f"{Path(repo).name or 'repo'}-{n}"
+        used.add(name)
+        return out_dir / f"{name}.diff"
+
+    @staticmethod
     def _under_repos(commits: Sequence[OwnCommit],
                      named: dict[Path, str]) -> dict[str, list[OwnCommit]]:
         """`commits` by the repo whose file closes with them: the one
@@ -136,67 +149,102 @@ class RunDiffSections:
             path for pid, ps in self.state["phases"].items()
             if ps.get("status") == "merged" and pid in by_id
             for path in by_id[pid].never_print or ()))
-
-        def take(phase: Phase, named: str, resolved: tuple[str, str, str],
-                 found: bool = False) -> None:
-            top, parent, sha = resolved
-            key = Path(top).resolve()
-            if (key, sha) in seen:
-                return
-            seen.add((key, sha))
-            if not self._in_landed(ranged, top, sha):
-                commits.append(OutsideCommit(
-                    key, top, phase.id, named, parent, sha,
-                    # whose work is in one that nobody named, nobody can say
-                    every if found else tuple(phase.never_print or ()),
-                    found))
         for pid, ps in self.state["phases"].items():
             phase = by_id.get(pid)
             if ps.get("status") != "merged" or phase is None \
                     or (only is not None and pid not in only):
                 continue
             listed, ambiguous = self._review_set_now(phase) or ([], [])
-            start = self._review_set_start(ps)
-            for clone, sha in listed:
-                if (clone, sha) in start:
+            gained, unread = self._gained_commits(phase, ps, listed, who)
+            reported, lost = self._reported_outside(phase, ps, who)
+            rows += unread + lost
+            for named, found, (top, parent, sha) in gained + reported:
+                key = Path(top).resolve()
+                if (key, sha) in seen:
                     continue
-                resolved = self._ledger_commit(clone, sha)
-                if isinstance(resolved, str):
-                    rows.append(f"- P{pid}: {clone} {sha} in {phase.review} — "
-                                f"{resolved}, so its changes are not in the "
-                                "files above")
-                    self.log(f"{who}: P{pid} ledger {phase.review}: "
-                             f"{clone} {sha} — {resolved}; its changes are "
-                             "not in the diff files")
-                    continue
-                take(phase, f"ledger {phase.review}", resolved)
-            for entry in ps.get("outside_commits") or ():
-                resolved = self._reported_commit(entry)
-                if isinstance(resolved, str):
-                    what = (f"{entry['repo']} {entry['sha']}"
-                            if _commit_entry(entry)
-                            else json.dumps(entry)[:120])
-                    rows.append(self._lost_commit(OwnCommit(
-                        "", f"P{pid}, a commit its writer reported outside "
-                            "its Target", "", "", what, lost=resolved), who))
-                else:
-                    take(phase, "", resolved, bool(entry.get("unreported")))
-            start_unclear = self._review_set_ambiguous_start(ps)
-            for clone, shas in ambiguous:
-                if (clone, shas) in start_unclear or any(
-                        made.sha.startswith(sha) for made in commits
-                        for sha in shas):
-                    continue
-                rows.append(
-                    f"- P{pid}: {phase.review} names more than one commit "
-                    f"for {clone} on one line ({', '.join(shas)}) — the "
-                    "driver cannot tell which is the phase's, so none of "
-                    "them is in the files above")
-                self.log(f"{who}: P{pid} ledger {phase.review} names more "
-                         f"than one commit for {clone} on one line "
-                         f"({', '.join(shas)}); none of them is in the diff "
-                         "files")
+                seen.add((key, sha))
+                if not self._in_landed(ranged, top, sha):
+                    commits.append(OutsideCommit(
+                        key, top, pid, named, parent, sha,
+                        # whose work is in one that nobody named, nobody can say
+                        every if found else tuple(phase.never_print or ()),
+                        found))
+            rows += self._unclear_ledger_lines(phase, ps, ambiguous, commits,
+                                               who)
         return commits, rows
+
+    def _gained_commits(self, phase: Phase, ps: dict,
+                       listed: list[tuple[str, str]], who: str
+                       ) -> tuple[list[tuple[str, bool, tuple[str, str, str]]],
+                                  list[str]]:
+        """The pairs `phase`'s `Review:` file, which has `listed` now, gained
+        since the phase began, as `_outside_commits` takes a commit: (how the
+        phase named it, whether the driver found it itself, the commit as
+        `_ledger_commit` resolves it). Apart, the rows of those the driver
+        cannot diff."""
+        gained: list[tuple[str, bool, tuple[str, str, str]]] = []
+        rows: list[str] = []
+        start = self._review_set_start(ps)
+        for clone, sha in listed:
+            if (clone, sha) in start:
+                continue
+            resolved = self._ledger_commit(clone, sha)
+            if isinstance(resolved, str):
+                rows.append(f"- P{phase.id}: {clone} {sha} in {phase.review} — "
+                            f"{resolved}, so its changes are not in the "
+                            "files above")
+                self.log(f"{who}: P{phase.id} ledger {phase.review}: "
+                         f"{clone} {sha} — {resolved}; its changes are "
+                         "not in the diff files")
+                continue
+            gained.append((f"ledger {phase.review}", False, resolved))
+        return gained, rows
+
+    def _reported_outside(self, phase: Phase, ps: dict, who: str
+                          ) -> tuple[list[tuple[str, bool,
+                                                tuple[str, str, str]]],
+                                     list[str]]:
+        """The commits outside its Target that `phase`'s verdicts reported,
+        and those the driver found in the base itself, in `_gained_commits`'s
+        form."""
+        reported: list[tuple[str, bool, tuple[str, str, str]]] = []
+        rows: list[str] = []
+        for entry in ps.get("outside_commits") or ():
+            resolved = self._reported_commit(entry)
+            if isinstance(resolved, str):
+                what = (f"{entry['repo']} {entry['sha']}"
+                        if _commit_entry(entry)
+                        else json.dumps(entry)[:120])
+                rows.append(self._lost_commit(OwnCommit(
+                    "", f"P{phase.id}, a commit its writer reported outside "
+                        "its Target", "", "", what, lost=resolved), who))
+            else:
+                reported.append(("", bool(entry.get("unreported")), resolved))
+        return reported, rows
+
+    def _unclear_ledger_lines(self, phase: Phase, ps: dict,
+                              ambiguous: list[tuple[str, tuple[str, ...]]],
+                              commits: Sequence[OutsideCommit],
+                              who: str) -> list[str]:
+        """The rows of the lines `phase`'s `Review:` file gained that name
+        more than one commit, of which none is among `commits`."""
+        rows: list[str] = []
+        start = self._review_set_ambiguous_start(ps)
+        for clone, shas in ambiguous:
+            if (clone, shas) in start or any(
+                    made.sha.startswith(sha) for made in commits
+                    for sha in shas):
+                continue
+            rows.append(
+                f"- P{phase.id}: {phase.review} names more than one commit "
+                f"for {clone} on one line ({', '.join(shas)}) — the "
+                "driver cannot tell which is the phase's, so none of "
+                "them is in the files above")
+            self.log(f"{who}: P{phase.id} ledger {phase.review} names more "
+                     f"than one commit for {clone} on one line "
+                     f"({', '.join(shas)}); none of them is in the diff "
+                     "files")
+        return rows
 
     def _ledger_commit(self, clone: str,
                        sha: str) -> tuple[str, str, str] | str:

@@ -147,25 +147,11 @@ class RunDocDiffs:
         used: set[str] = set()
         for repo, items in by_repo.items():
             held_here = list(held.get(Path(repo).resolve(), []))
-            sections: list[str] = []
-            summaries: list[str] = []
-            stubbed = 0
             for *_, held_too in items:
                 held_here += [p for p in held_too if p not in held_here]
-            for label, tag, base, head, _ in items:
-                stat, diff, count = self._section_diff(repo, base, head,
-                                                       held_here)
-                if not stat:
-                    if held_here and self._section_stat(repo, base, head):
-                        held_rows.append(HELD_WHOLE_ROW.format(
-                            what=label, repo=repo, base=base[:12],
-                            head=head[:12]))
-                    continue
-                stubbed += count
-                sections.append(
-                    f"{repo} — {label}: git diff {base[:12]}..{head[:12]}"
-                    f"\n\n{stat}\n\n{diff}\n")
-                summaries.append(f"{tag}: {stat.splitlines()[-1].strip()}")
+            sections, summaries, held_whole, stubbed = self._doc_sections(
+                repo, items, held_here)
+            held_rows += held_whole
             closing, blocks, count = self._own_commits_section(
                 repo, own.get(repo, []), held_here)
             if closing:
@@ -177,13 +163,7 @@ class RunDocDiffs:
                 if ids:
                     rows.append(f"- {repo}: no changes ({ids})")
                 continue
-            name = Path(repo).name or "repo"
-            n = 1
-            while name in used:
-                n += 1
-                name = f"{Path(repo).name or 'repo'}-{n}"
-            used.add(name)
-            path = out_dir / f"{name}.diff"
+            path = self._diff_path(out_dir, repo, used)
             path.write_text("\n".join(sections))
             if stubbed:
                 self.log(f"doc phase: {stubbed} Secret data line(s) stubbed "
@@ -201,6 +181,33 @@ class RunDocDiffs:
             rows.append(self._unranged_row(pid))
             self.log(f"doc phase: {rows[-1].removeprefix('- ')}")
         return rows + held_rows + unhandled + unreported
+
+    def _doc_sections(
+            self, repo: str, items: list[tuple[str, str, str, str, tuple]],
+            held: list[str],
+    ) -> tuple[list[str], list[str], list[str], int]:
+        """The sections of `repo`'s doc diff file over `items`, `held`'s paths
+        out of each: the sections, each one's summary for the repo's row, a
+        row for each that has nothing but what is held out, and how many
+        Secret data lines were stubbed."""
+        sections: list[str] = []
+        summaries: list[str] = []
+        held_rows: list[str] = []
+        stubbed = 0
+        for label, tag, base, head, _ in items:
+            stat, diff, count = self._section_diff(repo, base, head, held)
+            if not stat:
+                if held and self._section_stat(repo, base, head):
+                    held_rows.append(HELD_WHOLE_ROW.format(
+                        what=label, repo=repo, base=base[:12],
+                        head=head[:12]))
+                continue
+            stubbed += count
+            sections.append(
+                f"{repo} — {label}: git diff {base[:12]}..{head[:12]}"
+                f"\n\n{stat}\n\n{diff}\n")
+            summaries.append(f"{tag}: {stat.splitlines()[-1].strip()}")
+        return sections, summaries, held_rows, stubbed
 
     def _doc_dispatch_commits(
             self, ranged: list[tuple[str, dict]],

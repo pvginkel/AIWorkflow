@@ -23,6 +23,10 @@ from run_prompts import (
     REVIEW_RED_EMPTY_ROW,
 )
 
+# A section of the review's to write: (its label, its phase, what its head is
+# diffed against, its head, the paths held out of it).
+ReviewItem = tuple[str, str, str, str, Sequence[str]]
+
 
 class RunReviewDiffs:
     """What `RunLoop`'s slice review is handed of the commits."""
@@ -71,18 +75,7 @@ class RunReviewDiffs:
         never: dict[str, list[str]] = {
             pid: list(phases[pid].never_print or [])
             for pid in subject if pid in phases}
-        by_repo: dict[str, list[tuple[str, str, str, str, Sequence[str]]]]
-        by_repo = {}
-        named: dict[Path, str] = {}
-        notes: dict[str, str] = {}
-        for pid, landed in ranged:
-            label, base, note = self._own_side(f"slice review {n}", pid,
-                                               landed)
-            if note:
-                notes[label] = note
-            by_repo.setdefault(landed["root"], []).append(
-                (label, pid, base, landed["head"], never.get(pid, [])))
-            named.setdefault(Path(landed["root"]).resolve(), landed["root"])
+        by_repo, named, notes = self._review_landings(n, ranged, never)
         outside, outside_rows = self._outside_commits(
             ranged, only=set(subject), who="slice review")
         held_there = self._doc_never_print(merged)
@@ -93,12 +86,7 @@ class RunReviewDiffs:
                                []).append(
                 (made.label, made.phase, made.parent, made.sha, held))
             held_paths += held
-        targets = self._sweep_targets()
-        swept = {Path(root).resolve() for root in targets} | {
-            Path(repo).resolve() for root in targets
-            for repo in self._held_elsewhere(root).values() if repo}
-        clones = list(dict.fromkeys(made.repo for made in outside
-                                    if made.key not in swept))
+        clones = self._unswept(outside)
         # after the phases': a commit both name stays in the phase's section
         reported, handed, own_rows = self._review_own_commits(
             n, merged, outside)
@@ -111,29 +99,10 @@ class RunReviewDiffs:
         used: set[str] = set()
         closed = False
         for repo, items in by_repo.items():
-            sections: list[str] = []
-            summaries: list[str] = []
-            for label, pid, base, head, held in items:
-                stat, diff, stubbed = self._section_diff(repo, base, head,
-                                                         held, pid)
-                note = notes.get(label, "")
-                if note:
-                    stat = stat or "The phase made no edit of its own."
-                if not stat:
-                    if held and self._section_stat(repo, base, head):
-                        shown.add(pid)
-                        held_rows.append(HELD_WHOLE_ROW.format(
-                            what=label, repo=repo, base=base[:12],
-                            head=head[:12]))
-                    continue
-                shown.add(pid)
-                if stubbed:
-                    self.log(f"slice review {n}: {label} in {repo} — "
-                             f"{stubbed} Secret data line(s) stubbed")
-                sections.append(
-                    f"{repo} — {label}: git diff {base[:12]}..{head[:12]}"
-                    f"\n\n{note}{stat}\n\n{diff}\n")
-                summaries.append(f"{label}: {stat.splitlines()[-1].strip()}")
+            sections, summaries, held_whole, seen = self._review_sections(
+                n, repo, items, notes)
+            held_rows += held_whole
+            shown |= seen
             held = held_there.get(Path(repo).resolve(), [])
             closing, blocks, stubbed = self._own_commits_section(
                 repo, own.get(repo, []), held)
@@ -148,16 +117,95 @@ class RunReviewDiffs:
                 held_paths += held
             if not sections:
                 continue
-            name = Path(repo).name or "repo"
-            i = 1
-            while name in used:
-                i += 1
-                name = f"{Path(repo).name or 'repo'}-{i}"
-            used.add(name)
-            path = out_dir / f"{name}.diff"
+            path = self._diff_path(out_dir, repo, used)
             path.write_text("\n".join(sections))
             rows.append(f"- {repo}: {path} ({'; '.join(summaries)})")
         rows += held_rows + outside_rows + own_rows
+        rows += self._bare_phase_rows(subject, unranged, shown)
+        held_paths = list(dict.fromkeys(held_paths))
+        held_out = (REVIEW_HELD_OUT.format(
+            paths=", ".join(f"`{p}`" for p in held_paths),
+            excludes=" ".join(shlex.quote(f":(exclude){p}")
+                              for p in held_paths))
+            if held_paths else "")
+        self._note_handed(n, handed)
+        self.log(f"slice review {n}: diff written to {out_dir} "
+                 f"({len(used)} repo file(s))")
+        return (rows, held_out,
+                REVIEW_OWN_COMMITS if closed or own_rows else "", clones)
+
+    def _review_landings(
+            self, n: int, ranged: list[tuple[str, dict]],
+            never: dict[str, list[str]],
+    ) -> tuple[dict[str, list[ReviewItem]], dict[Path, str], dict[str, str]]:
+        """What the `ranged` phases landed, as slice review `n`'s files take
+        it: the sections to write by repo, the repo of each root, resolved,
+        and the note that opens a section, by its label (`_own_side`). `never`
+        is each phase's `Never print:` paths."""
+        by_repo: dict[str, list[ReviewItem]] = {}
+        named: dict[Path, str] = {}
+        notes: dict[str, str] = {}
+        for pid, landed in ranged:
+            label, base, note = self._own_side(f"slice review {n}", pid,
+                                               landed)
+            if note:
+                notes[label] = note
+            by_repo.setdefault(landed["root"], []).append(
+                (label, pid, base, landed["head"], never.get(pid, [])))
+            named.setdefault(Path(landed["root"]).resolve(), landed["root"])
+        return by_repo, named, notes
+
+    def _unswept(self, outside: list[OutsideCommit]) -> list[str]:
+        """The repos of the commits `outside` a Target that the full test run
+        did not run in."""
+        targets = self._sweep_targets()
+        swept = {Path(root).resolve() for root in targets} | {
+            Path(repo).resolve() for root in targets
+            for repo in self._held_elsewhere(root).values() if repo}
+        return list(dict.fromkeys(made.repo for made in outside
+                                  if made.key not in swept))
+
+    def _review_sections(
+            self, n: int, repo: str, items: list[ReviewItem],
+            notes: dict[str, str],
+    ) -> tuple[list[str], list[str], list[str], set[str]]:
+        """The sections of `repo`'s file of slice review `n` over `items`: the
+        sections, each one's summary for the repo's row, a row for each that
+        has nothing but what is held out, and the phases that either is
+        about."""
+        sections: list[str] = []
+        summaries: list[str] = []
+        held_rows: list[str] = []
+        shown: set[str] = set()
+        for label, pid, base, head, held in items:
+            stat, diff, stubbed = self._section_diff(repo, base, head,
+                                                     held, pid)
+            note = notes.get(label, "")
+            if note:
+                stat = stat or "The phase made no edit of its own."
+            if not stat:
+                if held and self._section_stat(repo, base, head):
+                    shown.add(pid)
+                    held_rows.append(HELD_WHOLE_ROW.format(
+                        what=label, repo=repo, base=base[:12],
+                        head=head[:12]))
+                continue
+            shown.add(pid)
+            if stubbed:
+                self.log(f"slice review {n}: {label} in {repo} — "
+                         f"{stubbed} Secret data line(s) stubbed")
+            sections.append(
+                f"{repo} — {label}: git diff {base[:12]}..{head[:12]}"
+                f"\n\n{note}{stat}\n\n{diff}\n")
+            summaries.append(f"{label}: {stat.splitlines()[-1].strip()}")
+        return sections, summaries, held_rows, shown
+
+    def _bare_phase_rows(self, subject: list[str], unranged: list[str],
+                         shown: set[str]) -> list[str]:
+        """A row for each phase of `subject` that no section or row has
+        `shown`: one with no range on record, a fix phase that refuted its
+        findings, a red phase, or one that changed nothing."""
+        rows: list[str] = []
         for pid in subject:
             if pid in unranged:
                 rows.append(self._unranged_row(pid))
@@ -174,17 +222,7 @@ class RunReviewDiffs:
                     rows.append(REVIEW_EMPTY_ROW.format(
                         phase_id=pid,
                         target=self.state["phases"][pid].get("target")))
-        held_paths = list(dict.fromkeys(held_paths))
-        held_out = (REVIEW_HELD_OUT.format(
-            paths=", ".join(f"`{p}`" for p in held_paths),
-            excludes=" ".join(shlex.quote(f":(exclude){p}")
-                              for p in held_paths))
-            if held_paths else "")
-        self._note_handed(n, handed)
-        self.log(f"slice review {n}: diff written to {out_dir} "
-                 f"({len(used)} repo file(s))")
-        return (rows, held_out,
-                REVIEW_OWN_COMMITS if closed or own_rows else "", clones)
+        return rows
 
     def _own_side(self, who: str, pid: str,
                   landed: dict) -> tuple[str, str, str]:
