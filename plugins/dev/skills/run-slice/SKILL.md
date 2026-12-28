@@ -204,8 +204,9 @@ its ruling lands by what it answers. `Stop the slice`, wherever it is offered, i
   pushing a repo needs its `- <repo> — <why>` bullet under `## Push holds`; one that waives a
   target's gate, accepts a red lint, build or test or authorizes a promotion needs its `## Driver
   rulings` bullet (`gate`, `accept`, `prd`; `${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md`). Without
-  it the driver bails over the ruling again. A plan problem or a follow-up cap is corrected in
-  `plan.md` as the ruling says.
+  it the driver bails over the ruling again. One that has an app's tests run too needs its `- <app> —
+  <why>` bullet under `## Apps that run too`, or the full test run leaves that app out. A plan problem
+  or a follow-up cap is corrected in `plan.md` as the ruling says.
 - **The driver's review question** (`reason: review_question`) — whatever they chose, their words
   go into `plan.md`'s requirements and rulings section, as a question's ruling does. The driver
   reads the bullet beside them, under `## Driver rulings`, `R<n>` the review the question's headline

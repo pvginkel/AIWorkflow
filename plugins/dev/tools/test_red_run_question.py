@@ -18,7 +18,13 @@ from testkit_delivery import prompts  # noqa: E402
 from testkit_driver import patched, run_loop  # noqa: E402
 from testkit_loop import TAIL, V, roles  # noqa: E402
 from testkit_red_run import RED, RedLoop, asked, fixed, fixer, ran, rerun, work  # noqa: E402
-from testkit_slice import kc_lists, load_state, make_slice, sibling_phase_slice  # noqa: E402
+from testkit_slice import (  # noqa: E402
+    kc_lists,
+    load_state,
+    make_sibling,
+    make_slice,
+    sibling_phase_slice,
+)
 
 
 def test_a_row_red_again_after_its_phase_is_the_operators_question():
@@ -170,6 +176,31 @@ def test_going_on_accepts_the_asked_suite_alone_in_a_repo_named_by_its_path():
             [error] = r._rulings("## Driver rulings\n\n"
                                  "- accept ../Sibling:nope lint — go on\n")[1]
             assert "`nope` is no `kc project list` component of" in error
+
+
+def test_a_component_of_an_app_reads_back_as_the_question_names_it():
+    """In every repo a red can be in, the clone of a `github:` Target's among
+    them, whatever other repo has a component of its name."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, sib = sibling_phase_slice(tmp)
+        clone = make_sibling(Path(tmp) / "scratch", "Widget")
+        r = RedLoop(slice_dir, [], repo_root=repo)
+        names = ["root", "core:backend"]
+        with patched(kc_environment, load_project_dirs=kc_lists(
+                repo=names, Sibling=[*names, "core:web"], Widget=names)):
+            r.project_dirs = kc_environment.load_project_dirs(repo)
+            for root, name, said in (
+                    (repo, "core:backend", "core:backend"),
+                    (sib, "core:web", "core:web"),
+                    (sib, "core:backend", "../Sibling:core:backend"),
+                    (clone, "core:backend", "../scratch/Widget:core:backend")):
+                named = r._row_ruled({"repo": str(root), "component": name,
+                                      "verb": "test"})
+                assert named == said
+                [(ruling, target)], errors = r._rulings(
+                    f"## Driver rulings\n\n- accept {named} test — go on\n")
+                assert errors == [] and ruling.verb == "test"
+                assert (Path(target.git_root), target.name) == (root, name)
 
 
 def test_going_on_says_how_far_the_word_reaches():

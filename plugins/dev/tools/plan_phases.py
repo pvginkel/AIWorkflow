@@ -222,6 +222,19 @@ def is_repo_path(target: str) -> bool:
     return target.startswith(("../", "/")) or github_target.is_github(target)
 
 
+def split_repo(target: str) -> tuple[str, str]:
+    """(the repo `target` names, written as a `Target:` writes one, "" for
+    none; what it names in that repo, "" for the repo whole):
+    `../Repo:core:backend` is `core:backend` of `../Repo`. The repo ends at
+    the first colon after it, `github:`'s own not counted, since a
+    component's name has colons too."""
+    if not is_repo_path(target):
+        return "", target
+    prefix = github_target.PREFIX if github_target.is_github(target) else ""
+    repo, _, name = target[len(prefix):].partition(":")
+    return prefix + repo, name
+
+
 def creation_claim(phases: list[Phase],
                    index: int) -> tuple[Phase | None, str | None]:
     """For a phase whose `Target:` did not resolve: (the phase that still

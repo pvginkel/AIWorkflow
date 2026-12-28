@@ -140,6 +140,7 @@ from run_doc_diffs import RunDocDiffs  # noqa: E402
 from run_doc_gate import RunDocGate  # noqa: E402
 from run_docs import RunDocs  # noqa: E402
 from run_docs_landing import RunDocsLanding  # noqa: E402
+from run_extra_apps import RunExtraApps  # noqa: E402
 from run_fix_phases import RunFixPhases  # noqa: E402
 from run_fixes import RunFixes  # noqa: E402
 from run_fixes_record import RunFixesRecord  # noqa: E402
@@ -205,15 +206,16 @@ from step_lists import (  # noqa: E402
 # Driver
 # ---------------------------------------------------------------------------
 
-class RunLoop(RunState, RunRepos, RunOrigin, RunRulings, RunPlan, RunTargets, RunNeeds, RunProgress,
-              RunSessions, RunReattach, RunGate, RunGateScope, RunGateCommand, RunGreens, RunDiffs,
-              RunPhase, RunDispatch, RunHandover, RunBranch, RunLanded, RunWorktrees, RunMerge,
-              RunRedGate, RunMeasurement, RunOnBase, RunGateFixer, RunRefactoring, RunSliceReview,
-              RunReviewDiffs, RunFixPhases, RunReviewQuestion, RunAppendedPhases, RunReport,
-              RunSweep, RunSweepOwed, RunSweepCommand, RunSweepRerun, RunSweepRows, RunSweepFixer,
-              RunDeliveryReds, RunDeliveryMeasurement, RunDelivery, RunPushOrigin, RunAcceptance,
-              RunCriteria, RunPushCheck, RunGithub, RunDocs, RunDocsLanding, RunDocDiffs,
-              RunDiffSections, RunDocGate, RunWrapUp, RunWrapUpSession, RunWrapUpGate, RunWrapUpRed,
+class RunLoop(RunState, RunRepos, RunOrigin, RunRulings, RunExtraApps, RunPlan, RunTargets,
+              RunNeeds, RunProgress, RunSessions, RunReattach, RunGate, RunGateScope,
+              RunGateCommand, RunGreens, RunDiffs, RunPhase, RunDispatch, RunHandover, RunBranch,
+              RunLanded, RunWorktrees, RunMerge, RunRedGate, RunMeasurement, RunOnBase,
+              RunGateFixer, RunRefactoring, RunSliceReview, RunReviewDiffs, RunFixPhases,
+              RunReviewQuestion, RunAppendedPhases, RunReport, RunSweep, RunSweepOwed,
+              RunSweepCommand, RunSweepRerun, RunSweepRows, RunSweepFixer, RunDeliveryReds,
+              RunDeliveryMeasurement, RunDelivery, RunPushOrigin, RunAcceptance, RunCriteria,
+              RunPushCheck, RunGithub, RunDocs, RunDocsLanding, RunDocDiffs, RunDiffSections,
+              RunDocGate, RunWrapUp, RunWrapUpSession, RunWrapUpGate, RunWrapUpRed,
               RunWrapUpLeftOut, RunTakeBack, RunFixes, RunFixesRepos, RunFixesSession,
               RunFixesRecord, RunProject, RunSpecPush, RunStart, RunCourse, RunStops):
     def __init__(self, slice_dir: Path, resume: bool, verbose: bool = False,
@@ -640,6 +642,14 @@ def _dry_run_holds(loop: RunLoop, errors: list[str]) -> None:
             print(f"  hold  {target}  INVALID")
 
 
+def _dry_run_extra_apps(loop: RunLoop, errors: list[str]) -> None:
+    """The apps that the plan has the full test run take in too."""
+    extra, app_errors = loop._extra_apps(loop.plan_path.read_text())
+    errors.extend(app_errors)
+    for each in extra:
+        print(f"  app  {each.named}  root={each.root}  runs too: {each.why}")
+
+
 def _dry_run_pushes(loop: RunLoop, targeted: list[Path],
                     errors: list[str]) -> None:
     """The plan's push order, and which of the repos its phases target go out
@@ -726,6 +736,7 @@ def cmd_dry_run(loop: RunLoop) -> None:
     if not phases and not errors:
         _dry_run_split(loop, errors)
     _dry_run_holds(loop, errors)
+    _dry_run_extra_apps(loop, errors)
     _dry_run_pushes(loop, targeted, errors)
     _dry_run_prerun(loop)
     _dry_run_rulings(loop, errors)

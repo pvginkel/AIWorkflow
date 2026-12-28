@@ -12,7 +12,7 @@ from pathlib import Path
 import kc_environment
 from gate_commands import ResolvedTarget, component_gate_argv
 from loop_errors import Bailout
-from plan_phases import is_repo_path
+from plan_phases import split_repo
 from plan_rulings import Ruling, parse_push_holds, parse_rulings
 from run_prompts import GATE_WAIVED_NOTE
 from tail_prompts import HOLD_BLOCK, PRD_LINE, PRD_RULINGS_LINE, RULINGS_BLOCK, RULINGS_PUSH
@@ -91,8 +91,8 @@ class RunRulings:
         component of a repo, `../Repo:component`, which a `Target:` never
         needs. A component whose name another repo has too can otherwise be
         ruled on only with every suite of its repo (`_row_ruled`)."""
-        path, _, component = target.rpartition(":")
-        if not path or not is_repo_path(path):
+        path, component = split_repo(target)
+        if not path or not component:
             return self._resolve_target(target, ruled=True)
         root = self._resolve_target(path).git_root
         try:

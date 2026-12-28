@@ -160,6 +160,25 @@ def test_go_proceeds_past_a_repo_the_rulings_waive_whole():
             kc_environment.load_project_dirs = saved
 
 
+def test_go_reads_a_ruling_on_one_component_of_a_repo_as_the_run_does():
+    """`<repo path>:<component>` waives that component, and a repo is waived
+    whole once each of its components is."""
+    names = ("root", "core:backend")
+    for ruled, code in ((names, 0), (names[:1], 3)):
+        with tempfile.TemporaryDirectory() as tmp:
+            deploy = Path(tmp) / "Deploy"
+            slice_dir = make_slice(tmp)
+            loop = ScriptedLoop(slice_dir, [tool_plan(tmp, *(
+                ruling for name in ruled for ruling in (
+                    f"gate {deploy}:{name} — none — no aac-tools here",
+                    f"accept {deploy}:{name} lint — no aac-tools here",
+                    f"accept {deploy}:{name} build — no aac-tools here"))),
+                R_GO])
+            with patched(kc_environment, load_project_dirs=lambda cwd:
+                         dict.fromkeys(names, Path(cwd))):
+                assert run_to_exit(loop) == code, ruled
+
+
 # -- the GO check's service scan (AIWF-38) --------------------------------------
 
 def service_plan(tmp, *rulings):

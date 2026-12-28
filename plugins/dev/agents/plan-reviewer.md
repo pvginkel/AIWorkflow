@@ -92,6 +92,12 @@ requirement's meaning rests on it (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § 
    are one blocking finding, never one each: the body lists them, and the disposition is that
    the plan cites each by its path and quoted line. A ruling in the operator's own words stays
    as they wrote it.
+11. **The apps that run too.** In a repo of several apps, hold the plan's `## Apps that run too`, or
+   its having none, to the writer's rule on when an app is named
+   (`${CLAUDE_PLUGIN_ROOT}/agents/plan-writer.md` § The plan). It is broken in two ways, each a
+   blocking finding: an app that the rule asks for is not named, so that nothing runs its tests before
+   the push; or one is named as a precaution, its reason not saying what would break, and no ruling
+   asks for it. Which apps use what a phase changes, the code says.
 
 **Describe problems; never design corrections.** In the review file a finding that carries its
 own fix is invalid output: state the defect and the evidence, then stop. A disposition in the

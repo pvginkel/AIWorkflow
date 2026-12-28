@@ -261,10 +261,10 @@ heading levels, the `Target:` line, done-record shape, the `verification.json` s
   [plan-writer.md](../agents/plan-writer.md)'s), and is where `/dev:run-slice` records mid-run
   operator answers.
 - **Ordering constraints**; **push holds**, the repos this slice must not push, **push order**, the
-  order its repos go out in or that a session delivers it, and **driver rulings**, all three only where
-  the slice needs them; **without a criterion**, a requirement a record other than a ruling lets go
-  without one; and **not-in-scope**. Which `##` sections the run loop reads is
-  [plan-template.md](plan-template.md)'s.
+  order its repos go out in or that a session delivers it, **apps that run too**, those whose tests it
+  owes though it changes nothing of them, and **driver rulings**, all four only where the slice needs
+  them; **without a criterion**, a requirement a record other than a ruling lets go without one; and
+  **not-in-scope**. Which `##` sections the run loop reads is [plan-template.md](plan-template.md)'s.
 - **Phases** — `### P<id> — <title>` sections (format details:
   [plan-template.md](plan-template.md)), each opening with its `Target:` line, **self-sufficient by
   reference**: outcome, the few constraints the executor can't figure out, pointers to attachments.

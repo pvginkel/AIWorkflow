@@ -47,6 +47,12 @@ that spec repo, and stops with "run from the code repo" when none or several do.
        - ../SiblingRepo — <why it goes before the next>
        - by hand — <why the driver cannot deliver this slice> -->
 
+## Apps that run too
+
+<!-- Optional; almost always absent — omit the heading unless this slice owes the tests of
+     an app that it changes nothing of. One bullet per app, `- <app> — <what would break>`,
+     one of another repo as `../<Repo>:<app>`. -->
+
 ## Driver rulings
 
 <!-- Optional; almost always absent — omit the heading unless a ruling bends one of the
@@ -88,10 +94,10 @@ The mechanical rules the parser holds every author to:
 
 - **Every `###` heading is a phase heading** — `### P<id> — <title>` (em dash), id
   `[A-Za-z0-9]+`. Any other `###` line is a structure error the driver nudges back. All
-  non-phase sections use `##`, and the driver parses exactly three of them — `## Push holds`,
-  `## Push order` and `## Driver rulings`. Three more ride verbatim in every code-writer's digest —
-  `## Requirements / rulings`, `## Without a criterion` and `## Not in scope` — and the rest it
-  ignores.
+  non-phase sections use `##`, and the driver parses exactly four of them — `## Push holds`,
+  `## Push order`, `## Apps that run too` and `## Driver rulings`. Three more ride verbatim in every
+  code-writer's digest — `## Requirements / rulings`, `## Without a criterion` and `## Not in scope` —
+  and the rest it ignores.
 - **A plan has phases,** but for `/dev:refactor`'s. That plan has none: the run's Refactoring
   appends them from its count, and the driver starts on a plan with no phases only where that
   count finds something ([run-tail.md](run-tail.md) § Refactoring).
@@ -128,6 +134,21 @@ The mechanical rules the parser holds every author to:
     would read as another order than was written is a structure error**, as with holds: a bullet it
     cannot read, a row under another row, `by hand` said in prose or of one repo with no such row, a
     comment left open, and a section of prose alone.
+- **`## Apps that run too` names the apps whose tests the full test run owes** beside those of the apps
+  the slice changes ([project-contract.md](project-contract.md) § Several apps in one repository). The
+  plan-writer names them, by its own rule on when ([plan-writer.md](../agents/plan-writer.md) § The plan),
+  and so does a ruling that has one run.
+  - One `- <app> — <what would break>` bullet each (em dash). An app of the repo the run starts from
+    goes by its name, one of another repo as `<repo path>:<app>`, with the path as a `Target:` has it:
+    `../SiblingRepo:core`. The root app is `root`. An app runs whole, so no bullet names a component.
+  - Its repo is the one the run starts from, whether or not a phase works there, or one that a phase
+    targets, and never the spec repo.
+  - An app whose first component a phase has still to create (`Creates:`, below) can be named.
+  - The driver reads the section again at each use, so an app added while the run goes counts.
+  - In a repo of one app a bullet changes nothing, since that app runs whole.
+  - **What would leave an app out with nobody told is a structure error**, as with holds: a list item it
+    can't read, one with no reason among them, a section of prose alone, an app its repo doesn't have, a
+    repo the run doesn't take in, and one app named twice. `--dry-run` prints each app it read.
 - **`## Driver rulings` bends a fixed rule of the driver.** Each bullet has a fixed kind, then what it is
   about, then em-dash-separated fields. What each does in the run is [run-loop.md](run-loop.md) § Driver
   rulings and, for the last two, [run-tail.md](run-tail.md) § Slice review.
@@ -144,7 +165,8 @@ The mechanical rules the parser holds every author to:
 
   A target is written as in `Target:`. A sibling path or a `github:` target covers every component of
   that repo; a component name covers that component, and so does `<repo path>:<component>`, for one whose
-  name another repo has too.
+  name another repo has too. The repo ends at the first colon after it, so `../SiblingRepo:core:backend`
+  is the component `core:backend` of `../SiblingRepo`.
 
   **A `rewrite` and a `proceed` for one review stand beside each other**, a bullet each. The driver looks
   at the `rewrite` first, whatever the `proceed` says, and holds it against the commits: where the

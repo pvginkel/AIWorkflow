@@ -66,6 +66,7 @@ class RunPlan:
                             + "\n".join(f"- {e}" for e in not_cloned))
             errors.extend(target_errors)
             errors.extend(self._push_holds(text)[1])
+            errors.extend(self._extra_apps(text)[1])
             errors.extend(delivery_order.read_order(self, text).errors)
             errors.extend(self._rulings(text)[1])
             if not errors:

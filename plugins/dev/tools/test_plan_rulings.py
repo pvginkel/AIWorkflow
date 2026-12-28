@@ -1,5 +1,5 @@
-"""Tests for plan_rulings — `## Push holds` and `## Driver rulings` as the run loop parses
-them.
+"""Tests for plan_rulings — `## Push holds`, `## Apps that run too` and `## Driver rulings` as
+the run loop parses them.
 
 Stdlib only; runs standalone and under pytest.
 
@@ -11,7 +11,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from plan_rulings import parse_push_holds, parse_rulings  # noqa: E402
+from plan_rulings import (  # noqa: E402
+    parse_extra_apps,
+    parse_push_holds,
+    parse_rulings,
+)
 
 
 def test_parse_push_holds_reads_the_section_only():
@@ -52,6 +56,53 @@ def test_parse_push_holds_errors():
 def test_parse_push_holds_absent_section():
     assert parse_push_holds("# Plan\n\n### P1 — X\n\nTarget: app\n") == (
         [], [])
+
+
+def test_parse_extra_apps_reads_the_section_only():
+    text = (
+        "# Plan\n\n## Push holds\n\n- ../Held — not an app\n\n"
+        "## Apps that run too\n\n"
+        "<!-- Optional. `- <app> — <what would break>`\n"
+        "- commented — out -->\n\n"
+        "The library drops two props:\n\n"
+        "- core — its pages pass `dense`,\n  which is gone\n"
+        "* **`../PilotApp:projects`** — reads /api/apps — by hand\n\n"
+        "## Not in scope\n\n- docs — this bullet is another section's\n"
+        "\n### P1 — First\n\nTarget: app\n\n- agents — nor this one\n")
+    assert parse_extra_apps(text) == ([
+        ("core", "its pages pass `dense`,"),
+        ("../PilotApp:projects", "reads /api/apps — by hand")], [])
+    # and under a heading that says more behind its words
+    assert parse_extra_apps("## Apps that run too (R13)\n\n- core — why\n"
+                            ) == ([("core", "why")], [])
+
+
+def test_parse_extra_apps_errors():
+    """What names an app in a way the driver does not read is an error: the
+    app would be left out with nobody told."""
+    text = ("## Apps that run too\n\n"
+            "- core\n"
+            "- core —\n"
+            "- core because pilot-ui drops a prop\n"
+            "- core, projects — both use it\n"
+            "+ core — another list\n"
+            "1. core — a numbered one\n"
+            "- agents — this one is read\n")
+    rows, errors = parse_extra_apps(text)
+    assert rows == [("agents", "this one is read")]
+    assert [e.partition(":")[0] for e in errors] == [
+        f"line {n}" for n in range(3, 9)]
+    assert all("names no app that runs too" in e for e in errors)
+    rows, [error] = parse_extra_apps("## Apps that run too\n\n"
+                                     "Core uses what pilot-ui drops.\n")
+    assert rows == [] and error.startswith("line 3: ")
+    assert "in a row of its own" in error
+
+
+def test_parse_extra_apps_absent_or_empty_section():
+    for text in ("# Plan\n\n### P1 — X\n\nTarget: app\n",
+                 "## Apps that run too\n\n<!-- none -->\n\n## Phases\n"):
+        assert parse_extra_apps(text) == ([], [])
 
 
 def test_parse_rulings_reads_each_kind_and_the_section_only():

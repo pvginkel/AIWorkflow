@@ -216,8 +216,9 @@ By what the document asked:
 
 - **The requirements.** Besides the rulings:
   - a ruling that forbids pushing a repo needs its `- <repo> — <why>` bullet under
-    `## Push holds`, and one that waives a target's gate, accepts a red lint, build or test, or
-    authorizes a promotion its `## Driver rulings` bullet (`gate`, `accept`, `prd`;
+    `## Push holds`, one that has an app's tests run too its `- <app> — <why>` bullet under
+    `## Apps that run too`, and one that waives a target's gate, accepts a red lint, build or test,
+    or authorizes a promotion its `## Driver rulings` bullet (`gate`, `accept`, `prd`;
     plan-template.md). Without it the driver runs the rule the ruling bent. An in-phase push
     ruled lands as its ordering constraint too;
   - a repository to create, ruled so, is created now, as

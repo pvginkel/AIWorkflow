@@ -93,6 +93,20 @@ def test_target_line_tolerates_markdown_decoration():
     assert phases[0].target == "app"
 
 
+def test_a_repo_ends_at_the_first_colon_after_it():
+    for target, parts in (
+            ("../Repo:core:backend", ("../Repo", "core:backend")),
+            ("/work/Repo:core:backend", ("/work/Repo", "core:backend")),
+            ("github:acme/Repo:core:backend",
+             ("github:acme/Repo", "core:backend")),
+            ("../Repo:app", ("../Repo", "app")),
+            ("../Repo", ("../Repo", "")),
+            ("github:acme/Repo", ("github:acme/Repo", "")),
+            ("core:backend", ("", "core:backend")),
+            ("root", ("", "root"))):
+        assert plan_phases.split_repo(target) == parts, target
+
+
 def test_stamp_phase_appends_once():
     with tempfile.TemporaryDirectory() as tmp:
         plan = Path(tmp) / "plan.md"

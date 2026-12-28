@@ -70,6 +70,19 @@ outcomes, not implementations.
 - **Say in which order the repos go out, where it matters**: where one has to be on `origin` or
   deployed before another, by the project's procedure doc or by what the phases build, or where only a
   session can deliver the slice, the plan has a `## Push order` (`plan-template.md`).
+- **Name an app that runs too, where the slice breaks one from outside it.** In a repo of several apps
+  (`${CLAUDE_PLUGIN_ROOT}/docs/project-contract.md` § Several apps in one repository) the full test run
+  is of the apps the slice changes, and of those that the plan names under `## Apps that run too`
+  (`plan-template.md`). Two changes ask for a name:
+  - one to a library, or to an app's API for other apps, that isn't backwards compatible: name every
+    app that uses it, found in the code, and the root app as `root` where it is one of them;
+  - one to an app's commands in `.kubecoder/project.yaml`, which is the root app's file, where the
+    slice changes nothing else of that app: name that app.
+
+  Never name one as a precaution. A change in the root app runs the root app's tests alone, a library
+  that every app uses included: the operator ruled so because otherwise "we're back to all tests running
+  regularly". So the reason says what would break: the prop that is gone, the field that has another
+  type, the command that is new.
 - **No testing phase, no auto-doc phase, no auto-doc content — but a doc task is a phase.**
   End-to-end testing and the diff-driven doc update are the loop's own later phases (a phase's
   own tests ride the phase). The doc phase derives every update it makes from the shipped diff

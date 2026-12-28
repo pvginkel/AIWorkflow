@@ -22,9 +22,11 @@ import kc_environment  # noqa: E402
 import plan_rulings  # noqa: E402
 from testkit_driver import PROJECT, RunLoop, patched, run_loop  # noqa: E402
 from testkit_gate import KcExitLoop  # noqa: E402
+from testkit_github import fake_clone  # noqa: E402
 from testkit_loop import TAIL, ScriptedLoop, V, dry_run_repo, run_to_exit  # noqa: E402
 from testkit_script import FIXER_IN_SLICE, mends  # noqa: E402
 from testkit_slice import (  # noqa: E402
+    GITHUB,
     entries_in_full,
     held_sibling_slice,
     kc_lists,
@@ -231,6 +233,34 @@ def test_a_ruling_covers_its_component_its_repo_or_a_whole_repo_target():
         # the component's own ruling wins over a repo-level one
         repo_wide = ruling("../repo", "sibling", repo)
         assert r._covering([repo_wide, app], repo, "app") is app[0]
+
+
+def test_a_ruling_on_a_component_of_an_app_in_another_repo():
+    """The repo ends at the first colon after it, however it is written, and
+    the ruling is on that component alone."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        sib = make_sibling(tmp)
+        clone, _, patch = fake_clone(tmp)
+        r = ScriptedLoop(slice_dir, [], repo_root=repo)
+        names = ["root", "core:backend", "core:web"]
+        with patch, patched(kc_environment, load_project_dirs=kc_lists(
+                Sibling=names, Widget=names)):
+            for path, root in (("../Sibling", sib), (str(sib), sib),
+                               (GITHUB, clone)):
+                rulings, errors = r._rulings(
+                    "## Driver rulings\n\n"
+                    f"- gate {path}:core:backend — none — no Postgres\n")
+                assert errors == [], path
+                [(_, target)] = rulings
+                assert (target.name, target.kind, target.git_root) == (
+                    "core:backend", "project", root.resolve()), path
+                assert [r._covering(rulings, root, name) is not None
+                        for name in names] == [False, True, False], path
+                # an app is no component of its repo
+                [error] = r._rulings("## Driver rulings\n\n"
+                                     f"- prd {path}:core — why\n")[1]
+                assert "`core` is no `kc project list` component" in error
 
 
 def test_a_waived_phase_gate_runs_nothing_and_says_why():

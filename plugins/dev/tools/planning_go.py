@@ -17,7 +17,7 @@ import loop_basics
 import run_needs
 from gate_commands import ResolvedTarget
 from loop_basics import _read_json
-from plan_phases import is_repo_path, parse_plan
+from plan_phases import parse_plan, split_repo
 from plan_rulings import parse_rulings
 from planning_basics import VERDICTS, Bailout
 from planning_scratch import scratch_citations, scratch_details
@@ -146,12 +146,12 @@ class PlanningGo:
         for ruling in rulings:
             if ruling.kind == "merge":   # a phase, not a target
                 continue
-            root = self._target_root(ruling.target)
+            repo, component = split_repo(ruling.target)
+            root = self._target_root(repo)
             if root is not None:
-                kind = ("sibling" if is_repo_path(ruling.target)
-                        else "project")
                 resolved.append((ruling, ResolvedTarget(
-                    ruling.target, kind, root, None, root)))
+                    component or repo, "project" if component else "sibling",
+                    root, None, root)))
         relaunch = "rerun the plan loop once the environment runs them"
         details = run_needs.tools_check(roots, resolved, self.repo_root,
                                         self.log, relaunch=relaunch)
