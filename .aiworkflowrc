@@ -38,3 +38,29 @@ before = [
 others = [
     'S=$(git -C "$DEV_PROJECT_ROOT" show origin/main:scripts/scan-credentials.py) && timeout 900 python3 -I -c "$S"',
 ]
+
+# The refactor check: planning refuses while it finds anything, and a run fixes
+# what it grew (plugins/dev/docs/project-contract.md § Refactor). It leaves the
+# changelog and the three folders of records alone. No key keeps a folder from
+# qlty's two smells, since `paths` and `exclude` are the line limit's alone, so
+# `docs/research/`, `archive/` and `workflow-improvements/` stand among the
+# tests, which qlty leaves out.
+[refactor]
+max_lines = 1000
+paths = [
+    "plugins/**/*.py",
+    "plugins/**/*.md",
+    "scripts/**/*.py",
+    "docs/*.md",
+    "docs/rationale/**/*.md",
+    "*.md",
+]
+exclude = ["CHANGELOG-workflow.md"]
+qlty = true
+test_patterns = [
+    "**/test_*.py",
+    "**/testkit_*.py",
+    "docs/research/**",
+    "archive/**",
+    "workflow-improvements/**",
+]
