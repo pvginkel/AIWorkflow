@@ -94,41 +94,9 @@ def _read(loop, fx: dict) -> None:
         root = Path(key)
         there = _origins(loop, root, info)
         origins = slice_commits.log(loop, root, f"{info['cut']}..{there}") if there else []
-        branch = info.get("branch") or info["base"]
-        tip = loop.git("rev-parse", "--verify", "--quiet",
-                       f"refs/heads/{branch}", root=root, check=False)
-        if not tip and there is None:       # landed for good, and deleted
-            tip = loop.git("rev-parse", info["base"], root=root)
-        # the pass's own part: what the branch holds of origin's is not its
-        made = slice_commits.log(loop, root, f"{info['cut']}..{tip}", *(
-            [f"^{there}"] if there else [])) if tip else []
-        known = [(sha, said, part) for part in ("commits", "gone", "left")
-                 for sha, said in info.get(part, ())]
-        was = {part: [c for sha, _, of in known if of == part
-                      for c in slice_commits.log(loop, root, "-1", sha)]
-               for part in ("commits", "gone", "left")}
-        pushed = match([c for part in was.values() for c in part], origins,
-                       SURE)
-        here = _found(was, pushed, made, bool(info.get("shared")))
-        rebased = info.pop("rebased", False)
-        found: dict[str, list] = {"commits": [], "gone": [], "left": [],
-                                  "there": info.get("there", [])}
-        for sha, said, part in known:
-            now = pushed.get(sha) or here.get(sha)
-            if now is None and part == "commits":
-                now = _change_of(loop, fx, root, info, (sha, said), tip, there,
-                                 made, {**pushed, **here}, rebased)
-            if isinstance(now, str):
-                found["there"].append([sha, said, now])
-                continue
-            if now is None:
-                found["left" if part == "left" else "gone"].append([sha, said])
-                continue
-            found["commits"].append([now.sha, _subject(fx, said, now.subject)])
-            for repos in fx["picked"].values():
-                for pair in repos.get(key) or ():
-                    pair[1] = now.sha if pair[1] == sha else pair[1]
-        info.update(found, tip=tip or None)
+        tip = _tip(loop, root, info, there)
+        info.update(_known_now(loop, fx, key, info, tip, there, origins),
+                    tip=tip or None)
         # a branch that keeps what was left out is the pass's no longer
         if tip and not info.get("shared") and key not in fixing and (
                 info["commits"] or not info["left"]):
@@ -137,22 +105,82 @@ def _read(loop, fx: dict) -> None:
             info["commits"] += [
                 [c.sha, c.subject] for c in own if c.sha not in twice
                 and c.sha not in {sha for sha, _ in info["commits"]}]
-        out = [sha for sha, _ in info["commits"]
-               if there and _in(loop, root, sha, there)]
-        info["out"] = list(dict.fromkeys(out))
-        info["pushed"] = bool(out) and len(out) == len(info["commits"])
-        info["undone"] = {
-            row[0]: by for row in info["commits"]
-            if (at := there if row[0] in out else tip)
-            and (by := _taken_back(loop, fx, root, row, at,
-                                   bool(info.get("shared"))))}
-        if not out:
-            info["without"] = _upstream(loop, root, info) if tip else info["cut"]
-        info.setdefault("without", info["cut"])
-        if out:
-            _owe_follow(loop, fx, key, info)
+        _read_out(loop, fx, key, info, tip, there)
     _hold_to(loop, fx)
     loop._save_state()
+
+
+def _tip(loop, root: Path, info: dict, there: str | None) -> str:
+    """Where the pass's branch stands in `root`, or the base, once it landed
+    for good and is deleted. Empty for a branch that is gone where origin has
+    the base (`there`)."""
+    branch = info.get("branch") or info["base"]
+    tip = loop.git("rev-parse", "--verify", "--quiet",
+                   f"refs/heads/{branch}", root=root, check=False)
+    if not tip and there is None:       # landed for good, and deleted
+        tip = loop.git("rev-parse", info["base"], root=root)
+    return tip
+
+
+def _known_now(loop, fx: dict, key: str, info: dict, tip: str,
+               there: str | None, origins: list[Commit]) -> dict[str, list]:
+    """Each commit on the record of the repo `key` under what it is now, as
+    `_read` has the record: its `commits`, `gone`, `left` and `there`.
+    `origins` are the commits that origin's branch (`there`) gained since the
+    pass's was cut. A pick on record follows its commit's sha."""
+    root = Path(key)
+    # the pass's own part: what the branch holds of origin's is not its
+    made = slice_commits.log(loop, root, f"{info['cut']}..{tip}", *(
+        [f"^{there}"] if there else [])) if tip else []
+    known = [(sha, said, part) for part in ("commits", "gone", "left")
+             for sha, said in info.get(part, ())]
+    was = {part: [c for sha, _, of in known if of == part
+                  for c in slice_commits.log(loop, root, "-1", sha)]
+           for part in ("commits", "gone", "left")}
+    pushed = match([c for part in was.values() for c in part], origins,
+                   SURE)
+    here = _found(was, pushed, made, bool(info.get("shared")))
+    rebased = info.pop("rebased", False)
+    found: dict[str, list] = {"commits": [], "gone": [], "left": [],
+                              "there": info.get("there", [])}
+    for sha, said, part in known:
+        now = pushed.get(sha) or here.get(sha)
+        if now is None and part == "commits":
+            now = _change_of(loop, fx, root, info, (sha, said), tip, there,
+                             made, {**pushed, **here}, rebased)
+        if isinstance(now, str):
+            found["there"].append([sha, said, now])
+            continue
+        if now is None:
+            found["left" if part == "left" else "gone"].append([sha, said])
+            continue
+        found["commits"].append([now.sha, _subject(fx, said, now.subject)])
+        for repos in fx["picked"].values():
+            for pair in repos.get(key) or ():
+                pair[1] = now.sha if pair[1] == sha else pair[1]
+    return found
+
+
+def _read_out(loop, fx: dict, key: str, info: dict, tip: str,
+              there: str | None) -> None:
+    """What of the repo's `commits` origin has, and which were taken back, on
+    its record (`_read`): `out`, `pushed`, `undone` and `without`, and what is
+    out by no push of the driver's owed a follow."""
+    root = Path(key)
+    out = [sha for sha, _ in info["commits"]
+           if there and _in(loop, root, sha, there)]
+    info["out"] = list(dict.fromkeys(out))
+    info["pushed"] = bool(out) and len(out) == len(info["commits"])
+    info["undone"] = {
+        row[0]: by for row in info["commits"]
+        if (at := there if row[0] in out else tip)
+        and (by := _taken_back(loop, fx, root, row, at,
+                               bool(info.get("shared"))))}
+    if not out:
+        info["without"] = _upstream(loop, root, info) if tip else info["cut"]
+    info.setdefault("without", info["cut"])
+    if out:
+        _owe_follow(loop, fx, key, info)
 
 
 def _change_of(loop, fx: dict, root: Path, info: dict, was: tuple[str, str],

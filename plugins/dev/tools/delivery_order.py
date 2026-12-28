@@ -7,6 +7,8 @@ One of the modules of Delivery (delivery.py), each of which takes the `RunLoop` 
 """
 
 import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
@@ -38,11 +40,32 @@ def parse_order(text: str) -> tuple[list[str], str | None, list[str]]:
     neither, an item of a numbered or `+` list, a row under another row, a
     section of prose alone, `by hand` said in no row of its own, and a comment
     that the section does not close."""
-    targets: list[str] = []
-    by_hand: str | None = None
-    errors: list[str] = []
-    prose = said = None     # the first line of prose, and that says `by hand`
-    row_at = None           # how far the last row is indented
+    read = OrderRead()
+    for n, line in _order_lines(text, read.errors):
+        if line.startswith("#"):
+            read.heading(n, line)
+        elif ITEM_RE.match(line):
+            read.item(n, line)
+        else:
+            read.words(n, line)
+    if read.said and read.by_hand is None:
+        read.errors.append(
+            f"line {read.said}: the push order says `by hand` in no row of "
+            f"its own, and {HAND_ROW}. Where that is not meant, say "
+            "it in other words")
+    if read.prose and not (read.targets or read.by_hand or read.errors):
+        read.errors.append(
+            f"line {read.prose}: the push order names no repo in a row "
+            "of its own (`- <target>`), and the driver reads its "
+            "rows alone")
+    return read.targets, read.by_hand, read.errors
+
+
+def _order_lines(text: str, errors: list[str]) -> Iterator[tuple[int, str]]:
+    """The lines of plan.md's `## Push order`, its heading first, each with its
+    number: the comments are taken out, and a blank line is passed over. A
+    comment that the section does not close is among `errors` by the time the
+    next line is read."""
     in_section, opened = False, 0       # the line a comment began on
     for n, line in enumerate(text.splitlines(), 1):
         if opened and in_section and line.startswith("## "):
@@ -58,58 +81,71 @@ def parse_order(text: str) -> tuple[list[str], str | None, list[str]]:
                 line, opened = line.partition("<!--")[0], n
             line = line.rstrip()
         if line.startswith("#"):
-            head = ORDER_RE.match(line)
-            in_section, row_at = bool(head), None
-            if head and HAND_SAID_RE.search(head.group(1)):
-                said = said or n
-            continue
-        if not in_section or not line.strip():
-            continue
-        wide = line.expandtabs(4)
-        at = len(wide) - len(wide.lstrip())
-        if not ITEM_RE.match(line):
-            if row_at is None or at <= row_at:
-                prose, row_at = prose or n, None
-                if HAND_SAID_RE.search(line):
-                    said = said or n
-            continue
-        if row_at is not None and at >= row_at + 2:
-            errors.append(
+            in_section = bool(ORDER_RE.match(line))
+        if in_section and line.strip():
+            yield n, line
+    if opened and in_section:
+        errors.append(_unclosed(opened))
+
+
+def _indent(line: str) -> int:
+    wide = line.expandtabs(4)
+    return len(wide) - len(wide.lstrip())
+
+
+@dataclass
+class OrderRead:
+    """What the lines of a push order come to, as they are read in turn
+    (`parse_order`)."""
+    targets: list[str] = field(default_factory=list)
+    by_hand: str | None = None
+    errors: list[str] = field(default_factory=list)
+    prose: int | None = None    # the first line of prose, and
+    said: int | None = None     # the first outside a row that says `by hand`
+    row_at: int | None = None   # how far the last row is indented
+
+    def heading(self, n: int, line: str) -> None:
+        """The section's heading, with what it says behind its two words."""
+        self.row_at = None
+        if HAND_SAID_RE.search(ORDER_RE.match(line).group(1)):
+            self.said = self.said or n
+
+    def words(self, n: int, line: str) -> None:
+        """A line that is no item of a list: the last row's, or prose."""
+        if self.row_at is None or _indent(line) <= self.row_at:
+            self.prose, self.row_at = self.prose or n, None
+            if HAND_SAID_RE.search(line):
+                self.said = self.said or n
+
+    def item(self, n: int, line: str) -> None:
+        """An item of a list: a row of the order, or an error."""
+        at = _indent(line)
+        if self.row_at is not None and at >= self.row_at + 2:
+            self.errors.append(
                 f"line {n}: `{line.strip()}` is a row under another row, and "
                 "the push order is one list, in the order the repos go out "
                 "(`- <target>`)")
-            continue
-        row_at = at
+            return
+        self.row_at = at
         hand, row = BY_HAND_RE.match(line), ORDER_ROW_RE.match(line)
-        if hand and by_hand is None:
-            by_hand = hand.group(1)
+        if hand and self.by_hand is None:
+            self.by_hand = hand.group(1)
         elif hand:
-            errors.append(f"line {n}: the slice is said to be delivered by "
-                          "hand twice")
+            self.errors.append(f"line {n}: the slice is said to be delivered "
+                               "by hand twice")
         elif not row:
-            errors.append(
+            self.errors.append(
                 f"line {n}: `{line.strip()}` is no row of the push order "
                 "(`- <target>`, written as a phase writes its `Target:`, or "
                 "`- by hand — <why>`, em dash)")
         elif HAND_OF_ONE_RE.match(line):
-            errors.append(f"line {n}: `{line.strip()}` has one repo go out by "
-                          f"hand, and {HAND_ROW}")
-        elif row.group(1) in targets:
-            errors.append(f"line {n}: `{row.group(1)}` is in the push order "
-                          "twice")
+            self.errors.append(f"line {n}: `{line.strip()}` has one repo go "
+                               f"out by hand, and {HAND_ROW}")
+        elif row.group(1) in self.targets:
+            self.errors.append(f"line {n}: `{row.group(1)}` is in the push "
+                               "order twice")
         else:
-            targets.append(row.group(1))
-    if opened and in_section:
-        errors.append(_unclosed(opened))
-    if said and by_hand is None:
-        errors.append(f"line {said}: the push order says `by hand` in no row of "
-                      f"its own, and {HAND_ROW}. Where that is not meant, say "
-                      "it in other words")
-    if prose and not (targets or by_hand or errors):
-        errors.append(f"line {prose}: the push order names no repo in a row "
-                      "of its own (`- <target>`), and the driver reads its "
-                      "rows alone")
-    return targets, by_hand, errors
+            self.targets.append(row.group(1))
 
 
 # What an error on a delivery by hand says of the row that has one.

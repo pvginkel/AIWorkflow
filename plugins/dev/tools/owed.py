@@ -541,6 +541,11 @@ def _kept(text: str) -> str:
 
 # -- its ask -------------------------------------------------------------------
 
+# The answers that have an entry put right first: one owed before the push, and
+# a criterion's.
+FIX_FIRST, REWORD = "Fix it first", "Reword it"
+
+
 def _stays(loop, entry: dict) -> str:
     """Why no push of this run's sends what the entry is about, as its ask
     says it, or "" where one does. The entry's repo is what its label names."""
@@ -581,7 +586,7 @@ def _push_ask(headline: str, stays: str, unsettled: bool, clear: bool
                     "the push sends every commit, and no phase takes it out "
                     "of one. What a push has sent out cannot be taken back.")
         return {"kind": "decision", **ask}, opening
-    fix = {"label": "Fix it first",
+    fix = {"label": FIX_FIRST,
            "line": "Its phase is gated and reviewed, and the docs run again "
                    "after it."}
     ask = {"headline": (f"Fix it, or go on with it: {headline}" if stays else
@@ -603,6 +608,77 @@ def _push_ask(headline: str, stays: str, unsettled: bool, clear: bool
         "commit, whatever a later phase changes: for one, stop the slice.")
 
 
+def _action_ask(entry: dict, why: dict, stays: str, standing: str,
+                failed: list | tuple) -> tuple[dict, list[str]]:
+    """(the ask of an entry that is the operator's to do, the paragraphs that
+    open it), `failed` what its checks showed."""
+    waits = [name for before, name in ((PUSH, "its push"),
+                                       (TEST, "its acceptance"))
+             if before in why]
+    ask = {"kind": "action", "headline": _told(entry)["headline"],
+           **{key: entry[key] for key in ("options", "check")
+              if entry.get(key)}}
+    parts = [("Do this before the slice goes on: "
+              f"{_marked(entry, [r for rs in why.values() for r in rs])}. "
+              f"{stays} {standing}") if stays else
+             "Do this before the slice goes out: "
+             f"{_join(waits)} {'wait' if len(waits) > 1 else 'waits'} "
+             f"for it. {standing}"]
+    if failed:
+        parts.append("**Not met yet.** The run checks it again when it "
+                     "resumes:\n\n"
+                     + "\n".join(f"- {line}" for line in failed))
+    return ask, parts
+
+
+def _test_ask(entry: dict, standing: str, unsettled: bool, clear: bool
+              ) -> tuple[dict, list[str]]:
+    """(the decision on an entry owed before Acceptance alone, a criterion that
+    it says is worded wrong, the paragraphs that open it)."""
+    ask = {"kind": "decision",
+           "headline": f"Reword a criterion, or check it as it is: "
+                       f"{_told(entry)['headline']}",
+           "options": [
+               {"label": REWORD,
+                "line": "It is reworded to what the plan and its rulings "
+                        "require and no further, and acceptance checks "
+                        "that."},
+               {"label": "Go on",
+                "line": "It is checked as it is worded, and what the "
+                        "slice falls short of comes back as a phase."},
+               {"label": "Stop the slice",
+                "line": "The run stays stopped here."}],
+           "recommend": "Go on" if unsettled or clear else REWORD}
+    # A plain note of the wrap-up's can say that the slice falls short too.
+    return ask, ["I recommend going on: the criterion is worded right, and "
+                 "the slice falls short of it. Acceptance fails it as it "
+                 "is worded, and what is missing comes back as a phase."
+                 if unsettled else
+                 "I recommend going on: the wrap-up read the criterion and "
+                 "found its wording right. That holds though its own commits "
+                 "were left out: none changed a file this entry names."
+                 if clear else
+                 "I recommend rewording it"
+                 + (", unless what the wrap-up said of it shows that the "
+                    "slice falls short of it" if _wrote(entry) else "")
+                 + ": acceptance checks each criterion as it is worded, "
+                 "so as it stands, work that is right can fail it.", standing]
+
+
+def _own_answer(entry: dict, fix: str | None) -> list[str]:
+    """The entry's own options and its proposal, as its decision tells them.
+    `fix` is the answer under which one of the options is picked."""
+    parts = []
+    own = _option_lines(entry)
+    if own:
+        parts.append("**Its own options"
+                     + (f"**, one of which an answer of `{fix}` may name:"
+                        if fix else ":**") + "\n\n" + "\n".join(own))
+    if entry.get("proposal"):
+        parts.append(f"**Proposal:** {entry['proposal']}")
+    return parts
+
+
 def _ask(loop, entry: dict, why: dict, failed: list | tuple = ()) -> dict:
     """The entry's ask, under its own id: an `action` where it is the
     operator's to do, `failed` what its checks showed, else a decision. The
@@ -616,74 +692,26 @@ def _ask(loop, entry: dict, why: dict, failed: list | tuple = ()) -> dict:
     clear = not unsettled and all(_read_as_clear(loop, entry, before)
                                   for before in why)
     stays = _stays(loop, entry) if PUSH in why else ""
-    headline = _told(entry)["headline"]
     fix = None      # the answer under which one of its own options is picked
     if entry.get("kind") == "action":
-        waits = [name for before, name in ((PUSH, "its push"),
-                                           (TEST, "its acceptance"))
-                 if before in why]
-        ask = {"kind": "action", "headline": headline,
-               **{key: entry[key] for key in ("options", "check")
-                  if entry.get(key)}}
-        parts = [("Do this before the slice goes on: "
-                  f"{_marked(entry, [r for rs in why.values() for r in rs])}. "
-                  f"{stays} {standing}") if stays else
-                 "Do this before the slice goes out: "
-                 f"{_join(waits)} {'wait' if len(waits) > 1 else 'waits'} "
-                 f"for it. {standing}"]
-        if failed:
-            parts.append("**Not met yet.** The run checks it again when it "
-                         "resumes:\n\n"
-                         + "\n".join(f"- {line}" for line in failed))
+        ask, parts = _action_ask(entry, why, stays, standing, failed)
     elif PUSH in why:
-        fix = None if unsettled else "Fix it first"
-        ask, opening = _push_ask(headline, stays, unsettled, clear)
-        parts = [opening]
-        parts.append(
-            ("It is owed before a push: " if stays else "The push waits on it: ")
-            + f"{_marked(entry, why[PUSH])}. {standing}")
+        fix = None if unsettled else FIX_FIRST
+        ask, opening = _push_ask(_told(entry)["headline"], stays, unsettled,
+                                 clear)
+        parts = [opening,
+                 ("It is owed before a push: " if stays else
+                  "The push waits on it: ")
+                 + f"{_marked(entry, why[PUSH])}. {standing}"]
         if TEST in why:
             parts.append(f"Acceptance waits on it too: "
                          f"{_marked(entry, why[TEST])}. Your answer settles both.")
     else:
-        fix = "Reword it"
-        ask = {"kind": "decision",
-               "headline": f"Reword a criterion, or check it as it is: "
-                           f"{headline}",
-               "options": [
-                   {"label": fix,
-                    "line": "It is reworded to what the plan and its rulings "
-                            "require and no further, and acceptance checks "
-                            "that."},
-                   {"label": "Go on",
-                    "line": "It is checked as it is worded, and what the "
-                            "slice falls short of comes back as a phase."},
-                   {"label": "Stop the slice",
-                    "line": "The run stays stopped here."}],
-               "recommend": "Go on" if unsettled or clear else fix}
-        # A plain note of the wrap-up's can say that the slice falls short too.
-        parts = ["I recommend going on: the criterion is worded right, and "
-                 "the slice falls short of it. Acceptance fails it as it "
-                 "is worded, and what is missing comes back as a phase."
-                 if unsettled else
-                 "I recommend going on: the wrap-up read the criterion and "
-                 "found its wording right. That holds though its own commits "
-                 "were left out: none changed a file this entry names."
-                 if clear else
-                 "I recommend rewording it"
-                 + (", unless what the wrap-up said of it shows that the "
-                    "slice falls short of it" if _wrote(entry) else "")
-                 + ": acceptance checks each criterion as it is worded, "
-                 "so as it stands, work that is right can fail it.", standing]
+        fix = REWORD
+        ask, parts = _test_ask(entry, standing, unsettled, clear)
     parts += [_criteria(loop, entry, why), *map(_kept, _section(entry))]
     if ask["kind"] == "decision":
-        own = _option_lines(entry)
-        if own:
-            parts.append("**Its own options"
-                         + (f"**, one of which an answer of `{fix}` may name:"
-                            if fix else ":**") + "\n\n" + "\n".join(own))
-        if entry.get("proposal"):
-            parts.append(f"**Proposal:** {entry['proposal']}")
+        parts += _own_answer(entry, fix)
     return {**ask, "id": entry["id"],
             "body": "\n\n".join(part for part in parts if part)}
 

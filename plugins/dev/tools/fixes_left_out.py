@@ -26,6 +26,36 @@ def _let_go(loop, fx: dict) -> None:
     came behind it has a branch beside (`put_aside.name_tip`), and the pass's
     goes back to what origin has. Where a push went out or did not and origin
     cannot be asked, nobody can say what is left, so the pass stops."""
+    _settle_pushes(loop, fx)
+    _read(loop, fx)
+    for key, info in list(loop._pass_repos.items()):
+        root = Path(key)
+        rest = [row for row in info["commits"] if row[0] not in info["out"]]
+        if not rest and (info.get("shared") or not delivery_repos._ahead(
+                loop, root, info["base"])):
+            continue
+        if not info.get("shared"):
+            _keep_rest(loop, fx, key, info, rest)
+        held = info.get("left", [])
+        info["left"] = held + [row for row in rest if row not in held]
+        info["commits"] = [row for row in info["commits"] if row not in rest]
+        if not info["out"] or _seen_through(loop, fx, key, info):
+            delivery_record._record(loop)["unsettled"].pop(key, None)
+        _unask(loop, fx, key, rest)
+        loop._save_state()      # before the branch lets go of them
+        if info["out"] and not info.get("shared"):
+            to, line = _upstream(loop, root, info), info["branch"]
+            loop.git(*(("reset", "--hard", to)
+                       if loop._current_branch(root) == line else
+                       ("branch", "-f", line, to)), root=root)
+        loop.log(f"[fixes] {len(rest)} commit(s) in {root.name} left out"
+                 + ("" if info.get("shared") else f", on {kept_on(info)}"))
+    _hold_to(loop, fx)
+
+
+def _settle_pushes(loop, fx: dict) -> None:
+    """Whether each push that a stop fell behind went out, asked of origin and
+    on its record."""
     for row in _pushes(loop, fx):
         if row["outcome"] is not None or row["pushed"]:
             continue
@@ -40,50 +70,39 @@ def _let_go(loop, fx: dict) -> None:
         row["pushed"] = out
         if not out:
             delivery_rollouts._ended(loop, row, delivery_record.NOT_PUSHED)
-    _read(loop, fx)
-    for key, info in list(loop._pass_repos.items()):
-        root = Path(key)
-        rest = [row for row in info["commits"] if row[0] not in info["out"]]
-        if not rest and (info.get("shared") or not delivery_repos._ahead(
-                loop, root, info["base"])):
-            continue
-        if not info.get("shared"):
-            if loop._current_branch(root) == info["branch"]:
-                put_aside.tree(loop, "fixes", root)
-            if info["out"]:
-                info["kept_on"] = put_aside.name_tip(
-                    loop, "fixes", root, [sha for sha, _ in rest], info["tip"])
-                # a fix has its card, and a test-fixer's commit its question
-                mine = slice_commits.same(loop, root, _reported(loop, root),
-                                          [sha for sha, _ in rest])
-                if theirs := [sha for sha, said in rest if sha not in mine
-                              and not any(names_entry(said, eid)
-                                          for eid in fx["entries"])]:
-                    put_aside.keep(loop, "fixes", root, theirs, info["tip"])
-            else:
-                loop.state.setdefault("fixes_left", {})[key] = info["tip"]
-        held = info.get("left", [])
-        info["left"] = held + [row for row in rest if row not in held]
-        info["commits"] = [row for row in info["commits"] if row not in rest]
-        if not info["out"] or _seen_through(loop, fx, key, info):
-            delivery_record._record(loop)["unsettled"].pop(key, None)
-        # an empty commit that was to have a red build made again goes with the
-        # rest, and that build is asked about anew
-        anew = [row["commit"] for row in _pushes(loop, fx) if row["repo"] == key
-                and row.get("again") in [sha for sha, _ in rest]]
-        for row in _pushes(loop, fx):
-            if row["repo"] == key and row["commit"] in anew:
-                for mark in ("again", "asked", "asks", "stop"):
-                    row.pop(mark, None)
-        loop._save_state()      # before the branch lets go of them
-        if info["out"] and not info.get("shared"):
-            to, line = _upstream(loop, root, info), info["branch"]
-            loop.git(*(("reset", "--hard", to)
-                       if loop._current_branch(root) == line else
-                       ("branch", "-f", line, to)), root=root)
-        loop.log(f"[fixes] {len(rest)} commit(s) in {root.name} left out"
-                 + ("" if info.get("shared") else f", on {kept_on(info)}"))
-    _hold_to(loop, fx)
+
+
+def _keep_rest(loop, fx: dict, key: str, info: dict,
+               rest: list[list[str]]) -> None:
+    """The branch that keeps `rest`, the commits of a repo that are not on
+    origin, named on the record: the pass's own where nothing of it is out,
+    else one beside."""
+    root = Path(key)
+    if loop._current_branch(root) == info["branch"]:
+        put_aside.tree(loop, "fixes", root)
+    if not info["out"]:
+        loop.state.setdefault("fixes_left", {})[key] = info["tip"]
+        return
+    info["kept_on"] = put_aside.name_tip(
+        loop, "fixes", root, [sha for sha, _ in rest], info["tip"])
+    # a fix has its card, and a test-fixer's commit its question
+    mine = slice_commits.same(loop, root, _reported(loop, root),
+                              [sha for sha, _ in rest])
+    if theirs := [sha for sha, said in rest if sha not in mine
+                  and not any(names_entry(said, eid)
+                              for eid in fx["entries"])]:
+        put_aside.keep(loop, "fixes", root, theirs, info["tip"])
+
+
+def _unask(loop, fx: dict, key: str, rest: list[list[str]]) -> None:
+    """Each push whose red build was to be made again by an empty commit that
+    is among `rest`: that build is asked about anew."""
+    anew = [row["commit"] for row in _pushes(loop, fx) if row["repo"] == key
+            and row.get("again") in [sha for sha, _ in rest]]
+    for row in _pushes(loop, fx):
+        if row["repo"] == key and row["commit"] in anew:
+            for mark in ("again", "asked", "asks", "stop"):
+                row.pop(mark, None)
 
 
 def _reported(loop, root: Path) -> set[str]:

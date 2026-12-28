@@ -86,12 +86,77 @@ def _deliver(loop) -> bool:
         if left["outcome"] is None and any(
                 row["outcome"] == FAILED for row in left["pushes"][-1:]):
             return _failed(loop, left)      # a stop fell before its end
+    rnd = _taken_up(loop)
+    if rnd is None:
+        return False
+    if _answered(loop, rnd):
+        return _back(loop, rnd, "the operator's answer is a phase")
+    came = FIXED        # the first pass reads the hold, as one behind a fix does
+    while came in (FIXED, AGAIN):
+        came = _go_over(loop, rnd, hold=came == FIXED)
+    return came
+
+
+# What a pass comes to beside FIXED where the round is not over: the next one
+# reads no hold.
+AGAIN = "again"
+
+
+def _go_over(loop, rnd: dict, hold: bool) -> bool | str:
+    """One pass over the steps, up to the first push it makes or follows: the
+    round's end as `_deliver` returns it, or, for another pass, FIXED where a
+    test-fixer's session ran, so that the hold is read again, else AGAIN."""
+    if not _made_ready(loop, rnd, hold):
+        return _back(loop, rnd, ORIGIN_RED)
+    stood = {str(root): _ends(loop, root, base)[1]
+             for root, base in _repos(loop)}
+    fixers = loop.state.get("test_fixer_rounds", 0)
+    gate = delivery_gate._gate(loop, rnd, RUN)
+    if gate == PHASES:
+        return _back(loop, rnd, "the gate's red has a phase")
+    if gate == FIXED or loop.state.get("test_fixer_rounds", 0) != fixers:
+        return FIXED
+    read = _checks(loop, rnd, RUN)
+    if not loop._push_on():
+        loop.log("[delivery] the project does not push — the slice's "
+                 "commits stay local")
+        return _over(loop, rnd, KEPT)
+    moved, red = _origin_and_lease(loop, rnd)
+    if red:
+        return _back(loop, rnd, red)
+    if moved:
+        return AGAIN
+    if not rnd["pushes"] and loop._has_unfinished_phase():
+        return _back(loop, rnd, f"the plan gained {loop._unfinished_ids()}")
+    if why := _agents_why(loop, rnd):
+        return _over(loop, rnd, BY_AGENT, why)
+    owed = _next(loop, rnd)
+    if owed is None:
+        return _nothing_owed(loop, rnd)
+    root, base, row = owed
+    if row is None and not _as_read(loop, root, base, stood, read):
+        loop.log(f"[delivery] {base} moved in {root.name}, or its origin "
+                 "did, since the gate and the checks: they come first")
+        return AGAIN
+    ended = _send(loop, rnd, root, base, row, RUN)
+    if ended == PHASES:
+        return _back(loop, rnd, "the build's red has a phase")
+    if ended == FAILED and not (_seen_failing(loop, rnd)
+                                and delivery_rollouts._again(loop, rnd)):
+        return _failed(loop, rnd)
+    return FIXED if ended == FIXED else AGAIN
+
+
+def _taken_up(loop) -> dict | None:
+    """The round, opened or taken up over a stop, with `only` the repos that
+    hold an answer to a failed rollout nobody has looked at. None where there is
+    no answer yet: Acceptance comes first."""
     failed = _unlooked(loop)
     only = _answers(loop, failed) if failed else []
     if failed and not only and _rounds(loop)[-1] is failed:
         loop.log("[delivery] the last rollout failed and no acceptance round "
                  "has ruled on it: acceptance comes before the other pushes")
-        return False
+        return None
     loop.state["run_phase"] = "delivery"
     rnd = _open_round(loop)
     loop._progress_start("delivery", rnd["round"],
@@ -104,84 +169,64 @@ def _deliver(loop) -> bool:
                     or "nothing")
                  + " goes out as an answer to it, and no other repo before it "
                    "is looked at again")
-    if _answered(loop, rnd):
-        return _back(loop, rnd, "the operator's answer is a phase")
-    hold = True
-    while True:
-        over_a_stop.clear(loop)     # the gate reads what is checked out
-        _first_table(loop, rnd)
-        note(loop)
-        _take_in(loop, rnd)
-        if hold:
-            loop._owed_hold()
-            hold = False
-        pushes = loop._push_on()
-        if pushes:
-            going = [(root, base) for root, base in _going(loop)
-                     if str(root) in rnd.get("only", (str(root),))]
-            another_run.hold(loop, going)
-            push_ask.hold(loop, going)
-        if pushes and (loop.state.get("gate_sweep") or {}).get(
-                "origin_since") and not loop._full_run_for_push():
-            return _back(loop, rnd, ORIGIN_RED)
-        stood = {str(root): _ends(loop, root, base)[1]
-                 for root, base in _repos(loop)}
-        fixers = loop.state.get("test_fixer_rounds", 0)
-        gate = delivery_gate._gate(loop, rnd, RUN)
-        if gate == PHASES:
-            return _back(loop, rnd, "the gate's red has a phase")
-        if gate == FIXED or loop.state.get("test_fixer_rounds", 0) != fixers:
-            hold = True
-            continue
-        read = _checks(loop, rnd, RUN)
-        if not loop._push_on():
-            loop.log("[delivery] the project does not push — the slice's "
-                     "commits stay local")
-            return _over(loop, rnd, KEPT)
-        took = loop._takes_origin() and loop._take_test_origin()
-        if not loop._full_run_for_push():
-            return _back(loop, rnd, ORIGIN_RED)
-        if took:
-            continue
-        if _anything_owed(loop, rnd) and loop.devlock.configured \
-                and not loop.devlock.held:
-            if not loop._acquire_devlock(
-                    "delivery", loop._origin_while_waiting
-                    if loop._takes_origin() else None):
-                return _back(loop, rnd, f"{ORIGIN_RED} during the wait for "
-                                        "the devlock")
-            continue        # origin may have moved up to here
-        if not rnd["pushes"] and loop._has_unfinished_phase():
-            return _back(loop, rnd, f"the plan gained {loop._unfinished_ids()}")
-        if why := _agents_why(loop, rnd):
-            return _over(loop, rnd, BY_AGENT, why)
-        owed = _next(loop, rnd)
-        if owed is None and _failed_in(loop, rnd):
-            return _failed(loop, rnd)
-        if owed is None and "only" in rnd:
-            del rnd["only"]
-            loop._save_state()
-            loop.log("[delivery] the rollout that had failed came through: "
-                     "the other repos have their turn")
-            continue
-        if owed is None:
-            _report_holds(loop)
-            if loop._has_unfinished_phase():
-                return _back(loop, rnd,
-                             f"the plan gained {loop._unfinished_ids()}")
-            return _over(loop, rnd, ALL)
-        root, base, row = owed
-        if row is None and not _as_read(loop, root, base, stood, read):
-            loop.log(f"[delivery] {base} moved in {root.name}, or its origin "
-                     "did, since the gate and the checks: they come first")
-            continue
-        ended = _send(loop, rnd, root, base, row, RUN)
-        if ended == PHASES:
-            return _back(loop, rnd, "the build's red has a phase")
-        if ended == FAILED and not (_seen_failing(loop, rnd)
-                                    and delivery_rollouts._again(loop, rnd)):
-            return _failed(loop, rnd)
-        hold = ended == FIXED
+    return rnd
+
+
+def _made_ready(loop, rnd: dict, hold: bool) -> bool:
+    """What a pass opens with: the checkouts and the record as they stand, the
+    hold where this pass reads it (`hold`), and the stops on whose commits go
+    out. False where origin's commits came in since the full test run, and the
+    suites run again for them are red."""
+    over_a_stop.clear(loop)     # the gate reads what is checked out
+    _first_table(loop, rnd)
+    note(loop)
+    _take_in(loop, rnd)
+    if hold:
+        loop._owed_hold()
+    if not loop._push_on():
+        return True
+    going = [(root, base) for root, base in _going(loop)
+             if str(root) in rnd.get("only", (str(root),))]
+    another_run.hold(loop, going)
+    push_ask.hold(loop, going)
+    return not (loop.state.get("gate_sweep") or {}).get(
+        "origin_since") or loop._full_run_for_push()
+
+
+def _origin_and_lease(loop, rnd: dict) -> tuple[bool, str | None]:
+    """Origin's commits taken in, and the dev lease: (whether there is another
+    pass, since origin moved or may have, why the round goes back instead)."""
+    took = loop._takes_origin() and loop._take_test_origin()
+    if not loop._full_run_for_push():
+        return False, ORIGIN_RED
+    if took:
+        return True, None
+    if _anything_owed(loop, rnd) and loop.devlock.configured \
+            and not loop.devlock.held:
+        if not loop._acquire_devlock(
+                "delivery", loop._origin_while_waiting
+                if loop._takes_origin() else None):
+            return False, f"{ORIGIN_RED} during the wait for the devlock"
+        return True, None       # origin may have moved up to here
+    return False, None
+
+
+def _nothing_owed(loop, rnd: dict) -> bool | str:
+    """No repo is owed a push any more: the round over, or AGAIN where the
+    rollout that had failed came through, so that the other repos have their
+    turn."""
+    if _failed_in(loop, rnd):
+        return _failed(loop, rnd)
+    if "only" in rnd:
+        del rnd["only"]
+        loop._save_state()
+        loop.log("[delivery] the rollout that had failed came through: "
+                 "the other repos have their turn")
+        return AGAIN
+    _report_holds(loop)
+    if loop._has_unfinished_phase():
+        return _back(loop, rnd, f"the plan gained {loop._unfinished_ids()}")
+    return _over(loop, rnd, ALL)
 
 
 ORIGIN_RED = "the full test run is red on what origin brought"
