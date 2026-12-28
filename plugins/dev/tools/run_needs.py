@@ -42,9 +42,9 @@ def tools_waived(root: Path,
     and for build covering each component kc lists, a repo-level ruling
     counting for every component. Then nothing the run must pass needs the
     repo's tools. The repo is the unit, not the component: the scan reads a
-    manifest file, not a component's statements, and the full test run
-    runs every component of a repo the run touched anyway. A repo kc cannot
-    list is held to its tools."""
+    manifest file, not a component's statements, and any component of a repo
+    the run touched can come into the full test run. A repo kc cannot list is
+    held to its tools."""
     if RunRulings._covering(rulings, root, None) is None:
         return False
     try:

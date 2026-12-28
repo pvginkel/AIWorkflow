@@ -23,13 +23,13 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   `docs/research/platform-cost-read-2026-09-09.md` § 4).
 - **No Fable for any role** while Fable has its own quota: "once that goes away, I will start to
   consider it" (2026-09-09, the same read's S8). The refinement-writer, the one Fable role, moved
-  to Opus at `xhigh` in 0.9.141 (2026-10-26, AIWF-112), and went with the refinement page in
-  0.10.9. **The one exception is over:** from 2026-11-11 (0.10.55) the code-writer ran Fable 5.2
-  at `high` over Fable's limit resets, for the comparison material ("all of this is mostly my
-  personal research"), switched off and on at the operator's word, the code-reviewer with it from
-  0.10.89. With the last reset spent, both went back to Opus at `xhigh` for good on 2026-11-20
-  (0.10.92). The larger build — a switch, Pilot's gold-bar line, the planning roles on Fable —
-  was dropped (`PilotAppSpecs/design/proposals/fable-work-and-the-limit-resets.md`).
+  to Opus at `xhigh` in 0.9.141 (2026-10-26), and went with the refinement page in 0.10.9. **The
+  one exception is over:** from 2026-11-11 (0.10.55) the code-writer ran Fable 5.2 at `high` over
+  Fable's limit resets, for the comparison material ("all of this is mostly my personal research"),
+  switched off and on at the operator's word, the code-reviewer with it from 0.10.89. With the last
+  reset spent, both went back to Opus at `xhigh` for good on 2026-11-20 (0.10.92). The larger build
+  — a switch, Pilot's gold-bar line, the planning roles on Fable — was dropped
+  (`PilotAppSpecs/design/proposals/fable-work-and-the-limit-resets.md`).
 - **No context compression, auto-compact windows, turn or token caps, or history summarisation**
   for writers and reviewers (`docs/research/turns-plan.md` § Deliberately not in this plan). The
   turns plan itself is exhausted (`docs/research/readout-2026-09-01.md` § 7).
@@ -39,9 +39,8 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
 - **The doc phase is auto docs only** — existing surfaces updated from the shipped diff. A doc
   requirement (close a decision, correct a page) is a plan phase targeting the spec repo (0.9.2),
   except a kind of doc work the project's slice-doc-plan gives the doc phase: the project's doc
-  plan wins for the kinds it names (2026-10-24, AIWF-101), but for a doc the run's later roles
-  are handed or execute, which a code phase may correct ahead of the phase that depends on it
-  (2026-12-22, AIWF-321).
+  plan wins for the kinds it names (2026-10-24), but for a doc the run's later roles are handed or
+  execute, which a code phase may correct ahead of the phase that depends on it (2026-12-22).
 - **No lanes, literal-edit bundles or no-research plan variant** in the plugin: the 2026-08-14
   lanes were a one-off board clear-out ("if I need this again, I'll ask for it directly").
   `apply the suggested edit` survives only as a triage scope ceiling.
@@ -49,32 +48,53 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   reading order or lens, plan pre-mortem, docs drafted in the plan loop — examined and closed
   (commit `dbd18a9`). The operator wants output quality, not defect-finding metrics.
 - **One code review, of the finished slice, and the plan-writer sizes phases** (2026-12-11,
-  AIWF-290, `docs/research/unhobbling-read-2026-12-11.md` § H4 and § H6). No phase is reviewed
-  on its own. Each is gated and merged, and one review reads the slice's whole diff, on a full test
-  run that holds no red: "We need to be able to hand the slice reviewer a green suite before it
-  starts" (2026-12-23, AIWF-346). No completion consult stands behind it, after a green run or a
-  red one. Its fix rounds are funded by the driver's rule, rounds 1 and 2, and what clears the bar
-  after them is the operator's (0.10.140); a later round starts on the fix phases' own gates, "a
-  limit test after test fixes". A phase is the unit the driver gates, merges and would roll
-  back, and its size is the writer's call. The ground is Anthropic's harness article: a check
-  of the finished work against its criteria, not a review partway through it. That outweighs
-  the Opus 5.1 reads behind per-phase review and the split-the-largest rule
-  (`docs/research/r1-blocking-2026-09-01.md`, `docs/research/risk-review-2026-08-27.md`).
-- **What writes comes first, then the slice goes out once, and the project's build is the second full
-  run** (2026-12-23, AIWF-346; `docs/research/tail-redesign-plan-2026-12-23.md` § 9 has each ruling
-  and its answer). The wrap-up and the docs come before the push, and there is one push. The suites
-  run whole once, before the review: "If we have a sweep before the review, and then a limit test
-  after test fixes, then the main build can be the second full sweep." What is written between the
-  two has a gate over what it changed. The waits are the driver's ("If you can move waits to the
-  driver, then by all means"), a session is dispatched for the acceptance alone, and what that
-  session enters in the close-out report reaches the operator as written. A public repository's leak
-  scan is the project's command, which the driver runs and whose hit holds the push, beside the slice
-  review's read. The local live checks are Acceptance's. Every step stays a session of its own. The
-  wrap-up took on work, so its minutes are read over the first slices on this tail, and the step is
-  split if they grow.
+  `docs/research/unhobbling-read-2026-12-11.md` § H4 and § H6). No phase is reviewed on its own.
+  Each is gated and merged, and one review reads the slice's whole diff, on a full test run that
+  holds no red: "We need to be able to hand the slice reviewer a green suite before it starts"
+  (2026-12-23). No completion consult stands behind it, after a green run or a red one. Its fix
+  rounds are funded by the driver's rule, rounds 1 and 2, and what clears the bar after them is the
+  operator's (0.10.140); a later round starts on the fix phases' own gates, "a limit test after
+  test fixes". A phase is the unit the driver gates, merges and would roll back, and its size is
+  the writer's call. The ground is Anthropic's harness article: a check of the finished work
+  against its criteria, not a review partway through it. That outweighs the Opus 5.1 reads behind
+  per-phase review and the split-the-largest rule (`docs/research/r1-blocking-2026-09-01.md`,
+  `docs/research/risk-review-2026-08-27.md`).
+- **What writes comes first, then the slice goes out once, and the project's build is the second
+  full run** (2026-12-23; `docs/research/tail-redesign-plan-2026-12-23.md` § 9 has each ruling and
+  its answer). The wrap-up and the docs come before the push, and there is one push. The suites run
+  once before the review, whole in a repository with one app and by the next ruling in one with
+  several: "If we have a sweep before the review, and then a limit test after test fixes, then the
+  main build can be the second full sweep." What is written between the two has a gate over what it
+  changed. The waits are the driver's ("If you can move waits to the driver, then by all means"), a
+  session is dispatched for the acceptance alone, and what that session enters in the close-out
+  report reaches the operator as written. A public repository's leak scan is the project's command,
+  which the driver runs and whose hit holds the push, beside the slice review's read. The local
+  live checks are Acceptance's. Every step stays a session of its own. The wrap-up took on work, so
+  its minutes are read over the first slices on this tail, and the step is split if they grow.
+- **Where a repository has several apps, the full test run before the review is every suite of each
+  app the slice changed, and of each app its plan names** (2026-12-28, "Agree"). Anything more is
+  asked for by name, and a change in the root app runs the root app's tests alone, one to a library
+  that every app uses too: "I'm not convinced on this. I feel this needs an explicit request. The
+  risk is that this starts happening often for some reason, and we're back to all tests running
+  regularly" (2026-12-27). The price was put with the ask. An app that is left out is not tested
+  before the push: PilotApp's build tests it, where something of it changed or a library it uses. A
+  change in the root that is no library, and that breaks an app, shows the next time that app's
+  tests run. Where changed libraries break too many apps in the build, the ruling turns, and the
+  full test run takes in the apps that use the library: "if we find that it causes too many issues,
+  like too much breakage because we didn't test the users of the library, we'll change direction."
+- **A component's name says its app, `<app>:<part>`, and its `cwd` where it is** (2026-12-27). No
+  setting stands beside it: "What I do think could work is that we create a naming scheme that AI
+  workflow understands. … And then depend on the cwd for the real folder. The : is not ideal, but
+  it is very very obvious." A dot was the second choice, and a `/` was not wanted, "because that
+  could be interpreted as just being a folder reference". A name without a colon is the root app's,
+  which is an app like the others. **For a file in an app's folder that is in none of its
+  components a gate runs the app alone** (2026-12-28), and not the root's components beside it,
+  though in PilotApp the root's lint was all that checked the links of such a page. A docs folder
+  or a library is made a component of its own: "Docs and libraries get components in groups of
+  their own, such as `docs:projects`."
 - **The writer reads the phase digest, not the whole plan or `verification.json`** (0.9.7, T4).
-  Rework was 9 % pooled with the consult counted apart (0.9.15, #720), too little for a
-  whole-plan read to pay for.
+  Rework was 9 % pooled with the consult counted apart (0.9.15), too little for a whole-plan read
+  to pay for.
 - **No `kc` verb for repo sync** (`kc project <verb>`, `kc env sync`, `kc repos`): preflight's own
   git sync (0.9.13) is the answer; the operator's editor entry point is a user-level task.
 - **No two-stage doc phase, no hand-over stages, no prose sub-agent in the doc phase**: 0.9.14's
@@ -110,7 +130,7 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   (`crossSessionInbound: refuse` + deny `ListAgents` only; `SendMessage` kept for a session's own
   sub-agents). The plugin passes nothing — no agent-frontmatter `disallowedTools`, no kc
   `--settings` pass-through.
-- **A project's primary repo is never its spec repo** (2026-10-09, AIWF-50). The run loop's
+- **A project's primary repo is never its spec repo** (2026-10-09). The run loop's
   branches for that layout were removed in 0.9.93. A gap that exists only in that layout is not
   a finding.
 - **A shared repo is never branched in place; no lock, guard or multiple-writer mechanism for the
@@ -122,14 +142,13 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   (`docs/research/shared-repo-worktree-plan-2026-10-11.md`). Agents sweeping one another's
   uncommitted edits into a commit is accepted ("I have no problem one agent sweeping up a change
   of a different agent"); pristine commits in the shared tree are not a goal.
-- **No test-result cache keyed on tree state in kc** (2026-10-24, AIWF-93): "it will bite" — a
-  suite's result rests on more than the tree (a database not reset), and nobody can tell why a
-  suite did not run. The ruling is kc's, not the plugin's (the operator, 2026-11-04): inside a
-  run the driver takes any green an earlier gate of the run recorded on the same tree, a `test`
-  across a change of Markdown alone too (AIWF-142), or of Python comments and formatting
-  (AIWF-223), or of docstrings in another component's files, and in the gates after the full test
-  run (the wrap-up's, the one before the push and the fixes pass's) any green of a component none
-  of whose files changed since that run (AIWF-313); the writer's own run of a phase gate, which
-  it took from AIWF-93 on, went with the gate's move out of the writer (AIWF-204). A flake that
-  passes there is an accepted risk, not a cost to design for: a second run can pass it just the
-  same, and CI catches it.
+- **No test-result cache keyed on tree state in kc** (2026-10-24): "it will bite" — a suite's
+  result rests on more than the tree (a database not reset), and nobody can tell why a suite did
+  not run. The ruling is kc's, not the plugin's (the operator, 2026-11-04): inside a run the driver
+  takes any green an earlier gate of the run recorded on the same tree, a `test` across a change of
+  Markdown alone too, or of Python comments and formatting, or of docstrings in another component's
+  files, and in the gates after the full test run (the wrap-up's, the one before the push and the
+  fixes pass's) any green of a component none of whose files changed since that run. The writer's
+  own run of a phase gate, which it took for a while, went with the gate's move out of the writer.
+  A flake that passes there is an accepted risk, not a cost to design for: a second run can pass it
+  just the same, and CI catches it.

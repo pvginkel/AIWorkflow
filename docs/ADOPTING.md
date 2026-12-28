@@ -44,6 +44,11 @@ returns the project set + each component's effective cwd, and `kc project build|
 never hardcodes it. See `kc`'s `project-manifest.md` for the schema. Each plan phase opens with a
 `Target:` line naming one of these components (or a sibling repo).
 
+In a repository with several apps, name each component `<app>:<part>`, as in `shop:backend`. A slice's full
+test run is then of the apps it changed and of those its plan names. A repository with no colon in its
+names is one app, and every component of it runs
+([`project-contract.md`](../plugins/dev/docs/project-contract.md#several-apps-in-one-repository-optional)).
+
 ### 2b. `.aiworkflowrc` (root of the target repo)
 
 TOML, and the only file the pipeline reads the project's own contract from. Paths are absolute or

@@ -20,9 +20,9 @@ run's record.
   `pass: fixes`. Each start writes its own, and `status` prints it beside the lock's liveness and heartbeat.
 - `step`: the plan task the run serves, as `run --step` gave it from Pilot's brief. Every document the run
   renders carries it, and a resume that gives none keeps it.
-- `run_phase`: the stage the run is in, which a stop leaves as it is: `phases`, refactoring's count among
-  them; `sweep`, a full test run and the routing of its reds, one that Delivery makes for origin's commits
-  too; `review`; `wrap-up`; `docs`; `delivery`; `acceptance`; `done`.
+- `run_phase`: the stage the run is in, which a stop leaves as it is: `phases`, refactoring's count among them;
+  `sweep`, a full test run and the routing of its reds, one that Delivery makes too; `review`; `wrap-up`;
+  `docs`; `delivery`; `acceptance`; `done`.
 - `by_app`: true from the run's start: its full test run can leave out an app that the slice did not
   change ([run-tail.md](run-tail.md) § Full test run). A run without it began before that, and has every
   component run.

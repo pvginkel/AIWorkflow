@@ -91,6 +91,7 @@ else: its methods are those of the classes it inherits, each in a module of its 
 - `run_project.py` — the project: its repo, its `.aiworkflowrc`, its devlock
 - `run_plan.py` — the plan as a run loads it and stamps it
 - `run_rulings.py` — the plan's push holds and driver rulings
+- `run_extra_apps.py` — the apps the plan has run too, held against the repos that have them
 - `run_targets.py` — what a phase's `Target:` stands for
 - `run_needs.py` — what a run needs before its first dispatch: the actions owed, the tools, the
   services, the setup
@@ -131,6 +132,9 @@ else: its methods are those of the classes it inherits, each in a module of its 
 - `run_refactoring.py` — the refactor check's count after the last phase, and the phases for it
 - `refactor_split.py` — the section of such a phase in the plan
 - `run_sweep.py` — the full test run and its record
+- `run_sweep_apps.py` — which apps it is of, in a repo with several
+- `run_left_out.py` — an app it left out, at the gates after it: whether it still is, and that nothing
+  takes it for green
 - `run_sweep_owed.py` — whether it has to be made, or made again, where and why
 - `run_sweep_command.py` — one command of it
 - `run_sweep_rerun.py` — a red suite run once more, and on the commit before the slice
@@ -229,7 +233,7 @@ else: its methods are those of the classes it inherits, each in a module of its 
 
 - `driver_config.py` — each role's model, effort and timeout, and the caps
 - `plan_phases.py` — `plan.md` as phases: the parse, the stamp, the sections appended
-- `plan_rulings.py` — the parse of its push holds and driver rulings
+- `plan_rulings.py` — the parse of its push holds, its apps that run too and its driver rulings
 - `plan_digest.py` — the digest of it that a dispatch carries
 - `gate_commands.py` — a gate's commands, and how their exits read
 - `gate_output.py` — what a command prints and leaves behind
@@ -272,6 +276,7 @@ else: its methods are those of the classes it inherits, each in a module of its 
 - `loop_locks.py` — the devlock, the slice lock, and who holds one
 - `kc_session.py` — one headless `kc` session: its flags, its environment, its turn
 - `kc_environment.py` — the components, checkouts, tools and services `kc` says there are
+- `repo_apps.py` — the apps of a repo, by its components' names and folders, and whose a file is
 - `plugin_install.py` — the plugin that runs and the one installed, held together
 - `run_records.py` — a slice's run records in the plugin's data folder
 - `spec_repo_push.py` — the push of the spec repo, and who may make it
@@ -361,8 +366,9 @@ with the checks of each stage in their order:
 ### The suites
 
 `test_<module>.py` stands beside the module it is about. One too long for a file is several,
-`test_<module>_<part>.py`. A few small modules have none of their own. Sessions, `kc` and the gate
-are faked, so no test spawns an agent.
+`test_<module>_<part>.py`. A few small modules have none of their own. `test_apps_whole_run.py` is
+about no one module: it plays whole runs of the driver over a made-up repo with several apps, from the
+first phase to the push. Sessions, `kc` and the gate are faked, so no test spawns an agent.
 
 What two suites or more use stands in `testkit_<subject>.py`. `testkit_driver.py` loads the driver,
 once a process, and stubs what would reach the machine; `testkit_loop.py` has the loops whose

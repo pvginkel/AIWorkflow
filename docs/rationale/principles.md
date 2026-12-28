@@ -114,7 +114,7 @@ of the full test run is held to the same.
 produces and the evidence; a finding that carries its own fix is invalid output. The one place a
 reviewer's fix idea may go is an entry of the close-out report, whose labels ask what is decided
 about the fix.
-*Origin:* the #175 redesign's agent trims — "Reviewers describe, never fix"
+*Origin:* the July 2026 redesign's agent trims — "Reviewers describe, never fix"
 (`workflow-improvements/PLAN.md`, workstream G; **ruled**) — on the reasoning that the fix design
 belongs to the executor who has the code open, and a prescribed fix invites a round about the
 prescription.
@@ -190,19 +190,21 @@ turns the report into a second work queue (**ruled**, `close-out.md` § Who writ
 per component, once the last phase has merged; a branch whose gates are red is not pushed.** That
 full test run is made before the slice review and routed until it holds no red. Then it stands, and
 rides the review's and Acceptance's dispatches as deterministic fact: what is written after it passes
-a gate over what changed. A red's road is a table (`red_run.py`), with the test-fixer's measurement
-as its one judgment.
+a gate over what changed. In a repository with several apps it is of whole apps, those that the slice
+changed and those that its plan names, and the others are on its record as left out, never as green.
+A red's road is a table (`red_run.py`), with the test-fixer's measurement as its one judgment.
 *Origin:* slice 152 reached the completion consult with a known-red manual build "owed to the doc
-phase"; the consult answered `complete`, the test phase pushed, and CI failed a build the tree
-could never pass (comment above `_sweep_targets` in `run_sweep.py`; **measured**). The
-per-phase gate stayed test-only by operator ruling from v0.7.5 — a per-phase lint taxes every
-phase to save the one that fixes it — until 0.9.145. PilotApp slices 008 and 020 showed the
-price of that: a frontend's type check and eslint were not in the gate while the plans said
-"tsc is green at this phase's gate", so reviewers ran lint by hand or static errors waited for
-the sweep (**measured**). Since 0.9.145 the gate lints what it tests. The one full run that stands
-is the tail redesign's: before it any commit had the suites run whole again, some five times a slice,
-and a consult ruled on each red (**measured**, PilotApp's 78 slices;
-[`improvements.md`](improvements.md) § 9).
+phase"; the consult answered `complete`, the test phase pushed, and CI failed a build the tree could
+never pass (comment above `_sweep_targets` in `run_sweep.py`; **measured**). The per-phase gate
+stayed test-only by operator ruling from v0.7.5 — a per-phase lint taxes every phase to save the one
+that fixes it — until 0.9.145. PilotApp slices 008 and 020 showed the price of that: a frontend's
+type check and eslint were not in the gate while the plans said "tsc is green at this phase's gate",
+so reviewers ran lint by hand or static errors waited for the sweep (**measured**). Since 0.9.145
+the gate lints what it tests. The one full run that stands is the tail redesign's: before it any
+commit had the suites run whole again, some five times a slice, and a consult ruled on each red
+(**measured**, PilotApp's 78 slices; [`improvements.md`](improvements.md) § 9). That it leaves out
+an app is v0.11.2's (**ruled**): what a slice can break beyond the apps it changes is named in its
+plan, since a rule that runs every app for it would soon have "all tests running regularly" again.
 *Stated in:* `run-phase.md` § The per-phase round, `run-tail.md` § Full test run, § A red full test
 run and § The gates after the full test run.
 
@@ -223,7 +225,8 @@ no command that follows a build, where the plan says so, or where origin cannot 
 Acceptance's session pushes and the driver checks that it did. What a push must not carry stops it:
 an entry of the close-out report that is owed before the push, and a hit of the project's own check.
 Each is the operator's to clear, since the driver takes no commit out of merged history. `plan.md`'s
-`## Push holds` is a section the driver parses, as `## Push order` and `## Driver rulings` are.
+`## Push holds` is a section the driver parses, as `## Push order`, `## Apps that run too` and
+`## Driver rulings` are.
 *Origin:* until the tail redesign the driver checked pushes and made none in a project with a test
 phase, since a multi-repo slice may need an order only the agent running the verification knew. That
 order is the plan's now, and of the test phase's 45 minutes 34 were a session waiting for the build
@@ -241,10 +244,10 @@ prose, so a ruling it must obey — waive a target's gate, accept a red row, go 
 authorize prd — is a `## Driver rulings` bullet beside the words in Requirements / rulings. The gate
 waiver is keyed per target, not per phase, so one bullet reaches the phase gate, the full test run
 and every gate after it alike.
-*Origin:* Ansible slice 030 ruled "the Jenkins build is the gate" for a sibling that its
-environment couldn't test. Jenkins went green, but the driver's gate spent three fix rounds and
-bailed `blocked`, and the test phase's red-row rule deadlocked against the same ruling (v0.9.50,
-AIWF-23; **measured**).
+*Origin:* Ansible slice 030 ruled "the Jenkins build is the gate" for a sibling that its environment
+couldn't test. Jenkins went green, but the driver's gate spent three fix rounds and bailed
+`blocked`, and the test phase's red-row rule deadlocked against the same ruling (v0.9.50;
+**measured**).
 *Stated in:* `run-loop.md` § Driver rulings, `plan-template.md`.
 
 **One driver per slice; a phase branch is reconciled against its record.** A `flock` on the slice
@@ -264,13 +267,13 @@ test run and before a push.
 day "absent from origin" and raised a Blocker over it (`run-phase.md` § The per-phase round,
 *Fetch*). Preflight owning the pull is v0.9.13. Taking origin before the push is v0.10.167: PilotApp
 slice 094 waited 69 minutes for the dev lease with another slice's push already on origin, and its
-own 41-minute gate would have fitted inside that wait (AIWF-319; **measured**).
+own 41-minute gate would have fitted inside that wait (**measured**).
 *Stated in:* `run-phase.md` § The per-phase round and `run-delivery.md` § Delivery,
 `agents/code-writer.md` rule 9, [`preflight.md`](../../plugins/dev/docs/preflight.md).
 
 **Never work around an environmental problem — report `blocked`.** A missing tool, a dead
 service, a broken harness is the operator's, and an agent that improvises past it hides the fault.
-*Origin:* a standing bound of every agent definition since the #175 trims (**ruled**).
+*Origin:* a standing bound of every agent definition since the July 2026 redesign (**ruled**).
 *Stated in:* `agents/code-writer.md` rule 8, `docs/AUTHORING.md` § Agent definitions.
 
 ## Dispatch and delegation

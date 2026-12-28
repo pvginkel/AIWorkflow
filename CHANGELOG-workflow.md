@@ -4,6 +4,68 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-28 — In a repository with several apps, a slice's full test run is of the apps it changed (v0.11.2, AIWF-431)
+
+PilotApp holds several apps by now, their components named `<app>:<part>`, as `core:backend`. The
+plugin ran such components but knew nothing of apps, so a slice on one app had the suites of all of
+them run before its review: 27 minutes in slice 108, of which the smallest app's are under one. It now
+reads the apps from the names and folders that `kc project list` gives, with no setting for it.
+
+**A repository with no colon in its components' names runs as it did,** but for the two fixes under
+"Beside it".
+
+**In a repository with several apps** (`project-contract.md` § Several apps in one repository):
+
+- **What stands before a name's first colon is its app,** and a name without one is the root app's. An
+  app's folder is the nearest one that holds all its components' folders. A file is the innermost
+  folder's, and one in no app's folder is the root app's, `.kubecoder/project.yaml` among them.
+- **The full test run is of the apps that the slice changed, each of them whole,** and of those that
+  its plan names. A change in the root app runs the root app's suites alone, one to a library that every
+  app uses too. The operator ruled both, and `docs/settled-rulings.md` has them.
+- **A plan names an app that runs too,** under `## Apps that run too`, as
+  `- <app> — <what would break>`. The plan-writer does so where a change to a library, or to an app's
+  API for the others, isn't backwards compatible, and where the slice changes an app's commands in the
+  manifest and nothing else of it. An app named while the run goes counts too.
+- **An app that is left out is on record as left out, and nothing takes it for green.** The log, the
+  slice review and Acceptance have it by name. The later gates leave it out until something of it
+  changes, and then it runs whole. A run made again never leaves out an app that the one before it ran
+  there. Where the driver can't tell what the slice changed, every app runs, and the log says why.
+- **A gate gives a file in an app's folder that is in none of its components to every component of
+  that app,** and no longer to the root's. A `root` that declares no tests or no lint hands them to the
+  root app's other components alone.
+- **Identical code and new migrations are looked at within each app.** The refactor check finds copies
+  only where one app has two or more of them, so an `identical` entry of `allow` names the files of one
+  app (AIWF-429). Origin's commits are left to the acceptance session only where both sides add a
+  migration in the same app.
+
+**What a project changes:** nothing, unless it wants this. Then it names its components `<app>:<part>`.
+
+- A library or a folder of docs inside an app gets a component in a group of its own, as `docs:core`,
+  where a change in it need not run the whole app.
+- No app can be called `github`, which preflight refuses, nor by a number alone.
+- An app that is left out is not tested before the push. What meets a break in it is the project's
+  build, if that tests the apps that use a changed library, or the next slice that runs that app.
+
+**A run that is under way has every component in its full test run.** `state.json` has `by_app` from a
+run's start, and a run without it leaves no app out.
+
+**The labeller is 1.3.0.** It reads a component's name with a colon in the output of a whole
+`kc project test`. The counts of such a component went to the one without a colon above it, or nowhere,
+and `kc`'s `[FAILED]` was lost for it (AIWF-428). A gate or a full test run that left every app out has
+an outcome of its own, `left_out`. The labels already given stand.
+
+**Beside it:**
+
+- **A driver ruling can name any component of another repository,** as `../Repo:core:backend`: the
+  repository ends at the first colon after it. The plan loop's check of the tools reads such a ruling
+  as the run does. It held a repository that was waived a component at a time to its tools all the same.
+- **`## Push holds` and `## Driver rulings` count whatever their heading says behind those words,** as
+  `## Push order` does. With more in the heading the section was passed over, and a held repository was
+  pushed with nobody told.
+
+**Not yet read:** PilotApp's first run on it. Whole runs of the driver went through it on a made-up
+repository, with the real `kc` too, and the suites keep them (`test_apps_whole_run.py`).
+
 ## 2026-12-28 — Every file and function of the plugin under the refactor check's bars, the run loop a class made of a module per step (v0.11.1, AIWF-426)
 
 `run_loop.py` had 23,302 lines and its suite 35,692, so no session could read either whole. The

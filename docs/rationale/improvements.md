@@ -236,7 +236,7 @@ not in this pod's KubeCoder checkout).
 snapshotted `kc project list` once at run start, so a component a phase registers stayed invalid for
 the whole run. The plan faked every desktop phase onto an existing component with hand-run
 `kc project test --project vscode-desktop` Gate paragraphs, and the driver's own gate never ran the
-new suite (#746, that run's close-out S1).
+new suite (that run's close-out S1).
 
 **Evidence.** The plan and the gate logs of slice 181; the 14-phase, 70-session run is the
 largest in the corpus.
@@ -560,7 +560,7 @@ every live entry that might be owed. With the consult retired
 (§ 9), the wrap-up runs before the push and settles what is owed, and the driver holds the push on
 what it did not ([`owed.py`](../../plugins/dev/tools/owed.py)). The list is an entry due before the
 push or in a sensitive area, no longer every `severe` one: PilotApp slice 078's T3, a test gap, went
-on it twice with nothing changed (AIWF-329, **ruled**). A project's own check is the second guard:
+on it twice with nothing changed (**ruled**). A project's own check is the second guard:
 the driver runs the scan of a public repository over the range to be pushed and holds the push on a
 hit (**ruled**, `tail-redesign-plan-2026-12-23.md` § 9, R9). A new label was considered and dropped:
 B3 carried `severe` already, and a label every author must state costs every append for a case this
@@ -610,17 +610,17 @@ now deletes the hook it installed.
 
 **Incident.** The lease (v0.9.36) and the guard (v0.9.86) kept the loops' and other sessions'
 commits off a phase's branch in the shared spec tree, and the bails moved to the next layer: an
-uncommitted edit anyone left outside `slices/` bailed the phase at its merge (AIWF-69 — six
-reports from AnsibleSpecs and Ansible on 2026-10-10 alone), a bail's own render left
-`close-out.md` modified on main and refused the resume's checkout (AIWF-70), and the stamp was
-written before the lease was held (AIWF-52). Each was recovered by hand.
+uncommitted edit anyone left outside `slices/` bailed the phase at its merge (six reports from
+AnsibleSpecs and Ansible on 2026-10-10 alone), a bail's own render left `close-out.md` modified on
+main and refused the resume's checkout, and the stamp was written before the lease was held. Each
+was recovered by hand.
 
 **Evidence.** KubeCoder's `shared: true` is one clone mounted into every environment of the
 project, recommended by its manual for repositories "none of them writes". Every mechanism since
 v0.9.20 coped with the one thing that made writing there unsafe: a phase checking its branch out
 *in* that tree for hours. Nothing else about the shared tree needed protecting — the operator
 ruled that agents sweeping one another's uncommitted edits into a commit is fine and that the
-commits need not be pristine, and `spec_commit.py` (v0.9.88, AIWF-53) had been built for a case —
+commits need not be pristine, and `spec_commit.py` (v0.9.88) had been built for a case —
 the operator's own lane ticks — they no longer mind.
 
 **Change.** A phase whose Target resolves to a repo kc marks shared works in a linked worktree
@@ -702,7 +702,8 @@ in the run's `bases`, so the tree's whole gate state is a driver-run fact before
 push, and what becomes of a red is decided where it costs nothing, never at push time. The consult
 decided it at first, and the sweep was reused only while every swept HEAD matched. It is the full
 test run now: the driver routes its red by rule, and one that holds none stands for the rest of the
-run (§ 9; `run-tail.md` § Full test run and § A red full test run).
+run (§ 9; `run-tail.md` § Full test run and § A red full test run). In a repository with several apps
+it is of those that the slice changed or its plan names, also § 9.
 
 **Readout.** The generation rider then told the consult and the test agent that "the driver's later
 full-sweep gate covers" the mechanical residue they fix on the spot — false in one direction, since
@@ -931,3 +932,29 @@ proven on the deployed stage (R1).
 arithmetic on the medians and no measurement, is a tail of about 115 minutes and one build a slice
 less. The wrap-up took on work, so its minutes are read over the first slices, and the step split if
 it grows (R14).
+
+### The full test run is of the apps a slice changed (v0.11.2)
+
+**Incident.** PilotApp became a repository of several apps, each with components of its own. By the
+rule of the time a slice on the smallest of them would run the suites of all before its review.
+
+**Evidence.** One full test run of PilotApp's took 27 minutes, 1,627 seconds by its record: 151 for
+the root app, 49 for the small app, 1,402 for the large one and 25 for the deploy repo
+(**measured**). So a slice on the small app alone comes to about a minute, by arithmetic and no
+measurement.
+
+**Change.** A component's name says its app, and the full test run is of whole apps: those that the
+slice changed, and those that its plan names because the slice can break them from outside
+([`run-tail.md`](../../plugins/dev/docs/run-tail.md) § Full test run,
+[`project-contract.md`](../../plugins/dev/docs/project-contract.md) § Several apps in one repository).
+A change in the root app, one to a library that every app uses among them, runs the root app's suites
+alone. An app that is left out is said to be so to the review and to Acceptance, and the gates behind
+the run leave it out until something of it changes. **Ruled** on 2026-12-27 and 2026-12-28; the words
+are in [`settled-rulings.md`](../settled-rulings.md).
+
+**What it gives up.** An app that is left out has no run before the push. The project's build is then
+its first and not its second, if that build tests it at all. That is why the plan names the app where
+a change isn't backwards compatible, and why the ruling turns if changed libraries break too many
+apps in the build.
+
+**Readout.** Not yet read. Whole runs of the driver have gone through it on a made-up repository.

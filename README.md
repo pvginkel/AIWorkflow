@@ -40,8 +40,9 @@ everything that writes comes first, and only then does anything go out:
 
 1. **Refactoring** — what the repo holds over the project's `[refactor]` bars, fixed in phases the
    driver appends.
-2. **Full test run** — each red routed by rule: the test-fixer, a phase the driver appends, a card
-   request, or the operator.
+2. **Full test run** — lint, build and test of every component, or, in a repository with several apps,
+   of those apps that the slice changed or its plan names. Each red is routed by rule: the test-fixer,
+   a phase the driver appends, a card request, or the operator.
 3. **Slice review** — one, of the whole slice. Its blocking findings are fixed in phases the driver
    appends, funded by rule, three rounds before the operator is asked.
 4. **Wrap-up** of the close-out report, then the **Doc phase**.

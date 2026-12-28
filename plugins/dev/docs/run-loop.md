@@ -71,13 +71,13 @@ are disjoint suites, and running every one there would run them all for a Python
 root without one (FieldnotesApp, on purpose — its CI runner would run both suites again) was never
 gated at all; either way no suite runs twice. Each component's is a command with an hour of its own
 (`GATE_TIMEOUT`), so a re-gate and the run on the merge base take the red ones alone. Until 0.10.187
-one bare `kc project test` ran them all under one hour, and PilotApp slice 091's P7 ran past it
-(AIWF-358). Every dispatch that names a `kc project … --project <component>` gate says that exit 3
-is kc's "nothing ran", not red — the component declares no statement for the verb — and the agent
-says what it checked instead. A component is the invoking repo's first. A name it lacks resolves in
-the one sibling repo whose `kc project list` has it (read lazily, only for such a name), and several
-owners ask for the repo path; the environment's repos sit side by side, the layout `../` Targets
-already assume. The component set is re-read at every plan parse, so a component a phase registers —
+one bare `kc project test` ran them all under one hour, and PilotApp slice 091's P7 ran past it.
+Every dispatch that names a `kc project … --project <component>` gate says that exit 3 is kc's
+"nothing ran", not red — the component declares no statement for the verb — and the agent says what
+it checked instead. A component is the invoking repo's first. A name it lacks resolves in the one
+sibling repo whose `kc project list` has it (read lazily, only for such a name), and several owners
+ask for the repo path; the environment's repos sit side by side, the layout `../` Targets already
+assume. The component set is re-read at every plan parse, so a component a phase registers —
 declared by a `Creates:` line under its `Target:` ([plan-template.md](plan-template.md)) — is a
 valid target from the moment the creating phase merges, and may be named before that on the
 declaration's word. A declared name that another repo already has fails the dry run
@@ -87,11 +87,11 @@ phase that runs first creates it there. Elsewhere it stops on the plan as it doe
 does not resolve, before the phase lands in a sibling: one case is a creating phase that merged and
 never registered the component, whose name a sibling has.
 
-**A component whose files another repo holds is no Target** (AIWF-337): one whose `cwd` resolves
-outside the repo that lists it, as RecipeImportServer's `client` had `../RecipeImportClient`. The
-phase would be branched, reviewed and pushed in the repo that lists it. The dry run and the run's
-own plan check refuse it, in this repo's manifest or a sibling's, as a Target and as a repo of `##
-Push holds` or `## Push order`. The way out is a manifest in the repo that holds the files
+**A component whose files another repo holds is no Target**: one whose `cwd` resolves outside the
+repo that lists it, as RecipeImportServer's `client` had `../RecipeImportClient`. The phase would be
+branched, reviewed and pushed in the repo that lists it. The dry run and the run's own plan check
+refuse it, in this repo's manifest or a sibling's, as a Target and as a repo of `## Push holds` or
+`## Push order`. The way out is a manifest in the repo that holds the files
 ([project-contract.md](project-contract.md) § 1). A ruling may still name it, since the full test
 run has rows of it.
 
@@ -305,7 +305,7 @@ which Pilot estimates a step's length, from the one map in `pilot_steps.py`:
 | Name and kind | Codes and labels | Active from, to its end |
 |---|---|---|
 | `code`, kind `code-writer` | `P3.code` "P3 · \<title\>", `P3.code-2` "P3 · code 2" | a code-writer round's dispatch (the first, a fix phase's, a gate fix), through the gate and the merge after it |
-| `sweep` | `sweep` "Full test run", `sweep-2` "Full test run 2" | a full test run, through the test-fixer's rounds on its reds. One that Delivery makes for origin's commits has a step of its own while Delivery's clock stands still |
+| `sweep` | `sweep` "Full test run", `sweep-2` "Full test run 2" | a full test run, through the test-fixer's rounds on its reds. One that Delivery makes has a step of its own while Delivery's clock stands still |
 | `review` | `review` "Slice review", `review-2` "Slice review 2" | a slice review's dispatch, through the driver's funding rule and the fix phases it appends. A run before 0.10.145 reviewed each phase: `P3.review` "P3 · review" |
 | `wrap-up` | `wrap-up` "Wrap-up" | the wrap-up, through its gate and its merge, or its leave-out |
 | `docs` | `docs` "Doc phase", `docs-2` "Doc phase 2" | a doc-writer's dispatch, to the merge of its branch |
@@ -475,8 +475,8 @@ passes the wrap-up's leave-out as an interrupt does, and the resume takes that s
 exit 7 and nothing recorded, so the start after it is the same command. The plan loop looks for it
 before each pass ([plan-loop.md](plan-loop.md)).
 
-**A usage limit no wait covers halts the run too** (AIWF-327;
-[agent-dispatch.md](agent-dispatch.md) § Account usage limits are not an agent outcome). A session
+**A usage limit no wait covers halts the run too**
+([agent-dispatch.md](agent-dispatch.md) § Account usage limits are not an agent outcome). A session
 or a nudge that ends on one exits the run **7** the same way, with no halt file: the stop in `halts`
 names the limit, as the API worded it, and the reset it states. Pilot writes its file from its own
 reading of the quota, which can come later. The weekly limit ended the code-writer of PilotApp slice
@@ -493,10 +493,10 @@ what that session committed there goes too; an interrupt pushes nothing, and the
 push takes what it left. It is a plain `git push` of the base to its upstream, whatever the tree
 has checked out, never forced, with no prompt and a two-minute timeout, and none is made while
 the base holds nothing its upstream lacks. Another environment reads a spec repo through GitHub, or
-gitblit's daily mirror of it, and what waited for the stage's end was out of its reach: AIWF-34
-cited a close-out a day ahead of GitHub, and the Notifications card N-1 a NotificationsSpecs
-commit no clone could find (AIWF-159). The run never takes origin into the spec repo — no rebase,
-no merge — and a push that fails never stops it.
+gitblit's daily mirror of it, and what waited for the stage's end was out of its reach: one card
+cited a close-out a day ahead of GitHub, and another a NotificationsSpecs commit no clone could
+find. The run never takes origin into the spec repo — no rebase, no merge — and a push that fails
+never stops it.
 
 **A run that cannot push says where its tip is.** A refused push, a branch with no upstream, or a
 push not permitted is `state.json`'s `spec_unpushed`: the unpushed `tip`, the commits it is `ahead`
@@ -513,8 +513,8 @@ session's own commits.
 **The loop runs only under the plugin version its agents load.** A loop keeps the version it was
 launched from, while every session it spawns loads the installed plugin
 (`~/.claude/plugins/installed_plugins.json`); a 0.9.43 plan loop drove a 0.9.47 plan-writer,
-whose `owed_after` it ignored without a word (AIWF-16). So both loops compare their own
-manifest's version with the installed one at startup and before every dispatch, and bail
+whose `owed_after` it ignored without a word. So both loops compare their own manifest's version
+with the installed one at startup and before every dispatch, and bail
 `plugin_version` (exit 3) on a difference, naming the installed copy's `tools/` path to relaunch
 from — the run loop with `--resume`, the plan loop by a plain rerun. A missing file or entry
 passes: the check never holds a loop up on its own bookkeeping. So does a loop that runs from
@@ -528,7 +528,7 @@ points reject a `verification.json` item key outside [plan-template.md](plan-tem
 **The loop does not start over an open pre-run action.** At startup, fresh or `--resume`, before
 any dispatch, the run loop reads the slice's close-out store for the actions whose headline
 begins `Before /dev:run-slice` ([close-out.md](close-out.md) § Who writes what, when) and
-evaluates each one's check (AIWF-88; the vocabulary is `tools/checks.py`'s, which the store
+evaluates each one's check (the vocabulary is `tools/checks.py`'s, which the store
 holds every action's check to). One whose checks all hold is met: a live one the driver strikes,
 "its checks hold: …", by the run loop, so that nobody comes back to strike what the pod already
 shows. One whose check fails is open, struck or not — a strike does not make the fact true:
@@ -648,9 +648,8 @@ in each driver and language, and the call is one kc read. Where kc does not answ
 logged and only cexec's line counts. PilotApp slice 036's postgres was killed at its 512Mi limit
 during 4 of P2's 5 gate runs. The writer spent 46 to 96 minutes treating the dropped connection as a
 regression, and P4's gate died 4 times in 5 before it bailed after 77 minutes. Seven kills cost
-about 3 hours (AIWF-139). PilotApp slice 066's full test run reported `frontend test → RED
-(reproduced)` when the modern-app tool container had died at its 8Gi limit and no test had failed
-(AIWF-259).
+about 3 hours. PilotApp slice 066's full test run reported `frontend test → RED (reproduced)` when
+the modern-app tool container had died at its 8Gi limit and no test had failed.
 
 **The loop sets up its Target repos before the first dispatch.** At startup, fresh or `--resume`,
 right after the tool and service checks, the run loop runs a bare `kc project setup` once from the

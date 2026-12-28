@@ -216,6 +216,8 @@ the operator, per component:
   slice. Confirm it is green now.
 - **`lint:`** — the run loop's phase gate runs it beside the component's test, and a red lint
   is a red gate.
+- **its name** — in a repo with several apps `<app>:<part>`, which decides what a slice's gates and its
+  full test run take in (`project-contract.md` § Several apps in one repository).
 - **`cwd:`** — inside this repo. Never list another repo's code as a component here
   (`cwd: ../<Repo>`). Where preflight warns of one, move it now, as `project-contract.md` § 1 says.
 
