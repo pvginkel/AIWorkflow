@@ -378,12 +378,12 @@ gate's record (`gates/P<id>_gate_<n>.json`), and on a stage's gate's record
   summaries' count.
 - `started_at` and `ended_at` come from the record. A sweep's result ended at the sweep's
   `ran_at` and started its `duration_s` before.
-- No Test Run comes of `nothing_ran`, of a sweep result marked `reused`, of one that a sweep made
-  again in some repos alone (`since`) kept from an earlier sweep, whose folder its `log` lies in,
-  of a gate's `spec_check`, `migration_check`, `waived` or `covered` entries, or of a record
-  with no count: the gates and sweeps kept from 0.10.80 to 0.10.83, before the driver counted
-  them. Old slices have no gate or sweep records at all (runner-state.md, "not the gate and sweep
-  records").
+- No Test Run comes of an app that a sweep left out, which has no result, of `nothing_ran`, of
+  a sweep result marked `reused`, of one that a sweep made again in some repos alone (`since`)
+  kept from an earlier sweep, whose folder its `log` lies in, of a gate's `spec_check`,
+  `migration_check`, `waived` or `covered` entries, or of a record with no count: the gates
+  and sweeps kept from 0.10.80 to 0.10.83, before the driver counted them. Old slices have no
+  gate or sweep records at all (runner-state.md, "not the gate and sweep records").
 
 **CI Builds** come from the wait (F152.10; AIWF-195). A Tool Call of the class `ci_wait` is read
 like this:

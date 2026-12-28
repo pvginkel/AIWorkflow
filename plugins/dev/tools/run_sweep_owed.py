@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Whether the full test run has to be made, or made again: for a red that was seen to, for
-origin's commits taken in since, which stand on its record, or for a waiver withdrawn; in which
-repos, and why.
+origin's commits taken in since, which stand on its record, for a waiver withdrawn, or for an app
+that it left out and the plan names by now; in which repos, and why.
 
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 
 import delivery_repos
@@ -26,11 +27,14 @@ class RunSweepOwed:
         red is seen to: there, in a repo origin has come into since, and in
         any whose own rows are red. One made for a red the wrap-up's gate met
         (`_owe_full_run`) runs in that red's repo and in each that moved since
-        the run before it, the only ones it could tell anything new of. The
-        others' rows stand as they did."""
+        the run before it, the only ones it could tell anything new of; and
+        one made for an app that the plan names by now (`_asked_since`), over
+        a run with nothing red, in that app's repo. The others' rows stand as
+        they did."""
         sweep = self.state.get("gate_sweep") or {}
         if self._unruled_waivers(sweep):
             return None
+        asked = self._asked_since()
         if reds := sweep.get("red_since"):
             again = {red["repo"] for red in reds} | set(
                 self._moved_since_sweep(
@@ -38,9 +42,11 @@ class RunSweepOwed:
         elif "since" in sweep:
             again = {repo for repo in sweep["commits"]
                      if str(Path(repo).resolve()) not in sweep["since"]}
+        elif asked and not self._sweep_unsettled(sweep):
+            again = set()
         else:
             return None
-        return (again | set(sweep.get("origin_since") or ())
+        return (again | asked | set(sweep.get("origin_since") or ())
                 | {red_run.home(row) for row in self._sweep_reds(sweep)})
 
     def _moved_since_sweep(self, heads: dict[str, str]) -> list[str]:
@@ -61,21 +67,29 @@ class RunSweepOwed:
         re-running it for every commit had the suites run whole some five
         times a slice. One in which nothing ran is no green run and stands for
         nothing: it is made again once a HEAD moved, in case something runs
-        now. And one is made again for a red the wrap-up's gate met once a
-        base had moved since it (`_owe_full_run`)."""
+        now; one that left every app out had nothing to run, and stands. And
+        one is made again for a red the wrap-up's gate met once a
+        base had moved since it (`_owe_full_run`), and for an app it left out
+        that the plan names by now (`_asked_since`)."""
         sweep = self.state.get("gate_sweep")
         if not sweep or self._unruled_waivers(sweep) \
-                or sweep.get("red_since"):
+                or sweep.get("red_since") or self._asked_since():
             return True
         reds = {repo for row in self._sweep_reds(sweep)
                 for repo in (row["repo"], red_run.home(row))}
-        if not reds and sweep.get("outcome") != "nothing_ran":
+        if not self._sweep_unsettled(sweep):
             return False
         moved = self._moved_since_sweep(self._sweep_heads(
             self._sweep_targets()))
         return red_run.spent(self.state, sweep["run"]) or any(
             repo in reds or not reds or not self._is_shared(Path(repo))
             for repo in moved)
+
+    def _sweep_unsettled(self, sweep: dict) -> bool:
+        """Whether a full test run stands for nothing once a repo moved: it
+        holds a red, or nothing in it ran."""
+        return bool(self._sweep_reds(sweep)) \
+            or sweep.get("outcome") == "nothing_ran"
 
     def _sweep_reds(self, sweep: dict) -> list[dict]:
         """The rows of a full test run still red as the plan's rulings and the
@@ -152,8 +166,9 @@ class RunSweepOwed:
     def _resweep_why(self, heads: dict) -> str | None:
         """The loop's own words for a sweep run again that no red says why of:
         what the wrap-up's gate met red since the recorded sweep, the repos
-        origin was taken in, those that moved, or the waiver withdrawn since
-        it. None with no sweep on record."""
+        origin was taken in, the apps the plan names since, the repos that
+        moved, or the waiver withdrawn since it. None with no sweep on
+        record."""
         prev = self.state.get("gate_sweep")
         if not prev:
             return None
@@ -161,12 +176,18 @@ class RunSweepOwed:
             names = [f"{name} {verb}" for name, verb in
                      map(self._base_red_name, reds)]
             return (f"The wrap-up's gate met {_join(names)} red without the "
-                    "wrap-up's commits, on bases full test run "
-                    f"{prev.get('run')} never ran on")
+                    "wrap-up's commits, "
+                    + ("in an app that " if any(red.get("left_out")
+                                                for red in reds)
+                       else "on bases ")
+                    + f"full test run {prev.get('run')} never ran on")
         if took := prev.get("origin_since"):
             return ("Origin was taken in "
                     f"{', '.join(Path(repo).name for repo in took)} since "
                     f"full test run {prev.get('run')}")
+        if self._asked_since():
+            return ("The plan has an app run that full test run "
+                    f"{prev.get('run')} left out")
         moved = [Path(repo).name for repo in self._moved_since_sweep(heads)]
         if moved:
             return (f"The tree moved in {', '.join(moved)} since full test run "
@@ -187,32 +208,43 @@ class RunSweepOwed:
         """The full test run as the push needs it: made again in each repo
         origin's commits came into since (`_note_origin`), by the driver's
         take or at the start of a phase, and for a repo with no manifest that
-        holds another's component, that component's suites. Every other repo's rows stand: what
+        holds another's component, that component's suites; and for each app
+        that it left out and the plan names by now. Every other repo's rows stand: what
         the slice wrote there since has the gates it was merged through and
         Delivery's, and PilotDeploy's origin moves with every green build of
         PilotApp's, whose suites have nothing to say of it. True where the run
         stands; False where it holds a red, which the loop's next pass routes
         (`_full_test_run`), a resume's first one included: `run_phase` says
         `sweep` until then."""
-        sweep = self._ensure_gate_sweep()
+        sweep = (self._sweep_aside(self._ensure_gate_sweep)
+                 if self._asked_since() else self._ensure_gate_sweep())
         targets = self._sweep_targets()
         heads = self._sweep_heads(targets) if sweep.get("origin_since") else {}
         came = set(sweep.get("origin_since") or ()) & heads.keys()
         if came:
-            at = self.state.get("run_phase")
-            self.state["run_phase"] = "sweep"
-            with self._step_aside():
-                sweep = self._run_gate_sweep(targets, heads, only=came)
-            if not self._sweep_reds(sweep):
-                self.state["run_phase"] = at
-                self._save_state()
+            sweep = self._sweep_aside(
+                lambda: self._run_gate_sweep(targets, heads, only=came))
         return not self._sweep_reds(sweep)
+
+    def _sweep_aside(self, made: Callable[[], dict]) -> dict:
+        """The full test run that `made` makes inside another step, under one
+        of its own. `run_phase` says `sweep` meanwhile, and goes on saying so
+        where the run holds a red."""
+        at = self.state.get("run_phase")
+        self.state["run_phase"] = "sweep"
+        with self._step_aside():
+            sweep = made()
+        if not self._sweep_reds(sweep):
+            self.state["run_phase"] = at
+            self._save_state()
+        return sweep
 
     def _owe_full_run(self, red: dict) -> None:
         """A red of the base's once a base has moved since the full test run,
         the red's own or another's its suite reads: the slice's own later
         phase can have made it, and nothing has run the
-        suites whole on those trees. So it goes on that run's record
+        suites whole on those trees. Or one in an app that the run left out,
+        which nothing has run at all. So it goes on that run's record
         (`red_since`), which has the run made again, on the base as the
         wrap-up leaves it, before the docs are written, and what that run
         finds is routed as any red of it is (red_run.py)."""
@@ -222,10 +254,11 @@ class RunSweepOwed:
             since.append(red)
             name, verb = self._base_red_name(red)
             self.log(f"[wrap-up] {name}'s {verb} is red on {red['head'][:12]},"
-                     " with "
-                     + _join([Path(repo).name for repo in red["moved"]])
-                     + " not as the full test run had it — the run is made "
-                       "again before the docs")
+                     + (" in an app that the full test run left out"
+                        if red.get("left_out") else " with "
+                        + _join([Path(repo).name for repo in red["moved"]])
+                        + " not as the full test run had it")
+                     + " — the run is made again before the docs")
 
     @staticmethod
     def _base_red_name(red: dict) -> tuple[str, str]:

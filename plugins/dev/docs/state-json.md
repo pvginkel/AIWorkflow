@@ -23,6 +23,9 @@ run's record.
 - `run_phase`: the stage the run is in, which a stop leaves as it is: `phases`, refactoring's count among
   them; `sweep`, a full test run and the routing of its reds, one that Delivery makes for origin's commits
   too; `review`; `wrap-up`; `docs`; `delivery`; `acceptance`; `done`.
+- `by_app`: true from the run's start: its full test run can leave out an app that the slice did not
+  change ([run-tail.md](run-tail.md) § Full test run). A run without it began before that, and has every
+  component run.
 - `tail`: `2` from right before the run's first step after its phases: which order those steps are in
   ([runner-state.md](runner-state.md) § A tail that an older plugin began).
 - `in_flight`: the round at work, null between rounds, by which a resume goes back to it
@@ -116,7 +119,11 @@ run's record.
   container's kill stopped the run on it, so that the resume makes it again. When else it is made again is
   [run-tail.md](run-tail.md) § Full test run.
   - `run`, its number; `ran_at`; `outcome`, `red` on any red row, else `green` on any green one, else
-    `nothing_ran`; `green`; and `results`, a row a command.
+    `nothing_ran`, or `left_out` with no row since every app was left out; `green`; and `results`, a row
+    a command.
+  - `left_out`, only where an app was: a row each, its `repo`, the `app`, its `components`, and as `held`,
+    where another repo holds the files of one, that repo's tree. The app's own is the one `trees` has. It
+    has no row in `results`.
   - `commits`, per repo the commit it ran on, a repo among them whose files another repo's component runs
     over; and `trees`, by which a later gate tells what changed since.
   - `origin_since`, the repos origin's commits came into since, covered by it or not: on record before the
@@ -150,6 +157,8 @@ run's record.
   - Where a red reproduced and nothing placed it: `whole_base`, the whole suite's run on the commit before
     the slice: `sha`, `log`, `duration_s` and an `outcome` as a measurement's on the `base`. One that
     measured nothing is kept too, and not made again.
+- `sweep_dropped`: of a run taken off the record in a repo with several apps, what the next one has to know
+  of it: its `run`, `commits`, `trees`, `left_out`, `origin_since` and `red_since`. The next one takes it off.
 - `gate_greens`: each `kc project` command that a gate of the driver's had green or with nothing to run, but
   for a `test` over a selection: `repo`, `component`, null for the whole repo's, `verb`, `outcome`, `tree`,
   `run`, `log`, and `sweep`, the number of the last full test run by then. For a component whose files
@@ -243,8 +252,8 @@ run's record.
     and whose red is not its commits': `repo`, `cmd`, `head`, the base's commit it was then run on without
     them, the `tests` that run listed or its runner named, null for none, the `logs` of the three runs, and
     each only where it holds `flaky`, the list of each run with the commits, for a red no test had in both,
-    `noted`, for one the full test run noted, and `moved`, the repos that stood elsewhere than that run had
-    them.
+    `noted`, for one the full test run noted, `left_out`, for one in an app that run left out, and `moved`,
+    the repos that stood elsewhere than that run had them.
 - `doc_phase`: the doc phase's run, the first or the one a later merge owed.
   - its number as `run`; its `stage`, `writer`, `landing` or `done`; its `session`; the `phases` it was
     handed; `rounds`, how many of `base_dispatches` it and the runs before it were handed the commits of;
@@ -486,7 +495,8 @@ run's; and `model` and `effort`, null where no agent ran. A reattached round's r
   the primary repo; `wrap-up-gate`, that in another repo, and in any repo the run of a red command without
   the wrap-up's commits, `without` that command; `delivery-gate`, Delivery's and the fixes pass's, one a
   repo.
-- **Their rows**: the outcome is `green`, `red` or `nothing_ran`. `repo` is there where it is not the
+- **Their rows**: the outcome is `green`, `red`, `nothing_ran`, or `left_out` where every app was. The apps
+  left out are its `left_out`, a full test run's by repo. `repo` is there where it is not the
   primary, and on every `wrap-up-gate`; `reused` maps each command it took from an earlier green to that
   run; `older`, each command whose red it passed over as not these commits' to the log that shows it;
   `selection` has the `repo`, the `cmds` that ran over one, and the two files with their `origin`, or in a
@@ -519,6 +529,8 @@ to anything that parses them back.
 
 ## An older run's record
 
+- **A run without `by_app`** has every component in its full test run, whenever that is made, and no
+  `left_out` in it. One on record stands with its greens.
 - **Before the tail redesign** there is no `tail`, `run_phase` and the steps are of the older order, with a
   `consult_complete` and history rows of the roles `consult`, `fixes-gate` and `fixes-doc-gate`. A fixes
   pass at the stage `landing` is taken up as at its delivery. Its `spec_commits`, which that plugin took by

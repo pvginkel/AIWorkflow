@@ -304,9 +304,11 @@ class RunWrapUp:
         not its commits' are settled: an entry for one that is nobody's, or
         that is the base's with every base where the full test run was made
         on, which did not leave it red; none for one that run noted; that run
-        made again for any other, once a base moved since."""
+        made again for any other, once a base moved since, or where it had
+        left the red's app out."""
         for red in wu.get("base_reds") or ():
-            if "flaky" in red or red.get("noted") or not red.get("moved"):
+            if "flaky" in red or red.get("noted") or not (
+                    red.get("moved") or red.get("left_out")):
                 self._report_base_red(red)
             else:
                 self._owe_full_run(red)

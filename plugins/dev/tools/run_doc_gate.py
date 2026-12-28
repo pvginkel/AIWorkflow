@@ -57,6 +57,7 @@ class DocGateRun:
     rulings: list                   # the gate and accept rulings on its repo
     older: dict[str, str]           # a command passed over: the log of its red
     over: DocSelecting | None       # its tests' selections, where they select
+    left_out: dict[str, list[str]]  # `_still_left_out`, of what it would run
     reused: dict[str, str] = field(default_factory=dict)    # a command: its run
     # (argv, outcome, log) of each command that ran
     ran: list[tuple[list[str], str, str]] = field(default_factory=list)
@@ -65,10 +66,12 @@ class DocGateRun:
 
     @property
     def outcome(self) -> str:
-        """What the gate comes to."""
+        """What the gate comes to: `left_out` where that is all there was."""
         seen = set(self.outcomes.values())
         return ("red" if "red" in seen
-                else "green" if "green" in seen else "nothing_ran")
+                else "green" if "green" in seen
+                else "left_out" if self.left_out and not seen
+                else "nothing_ran")
 
     @property
     def selected(self) -> dict[str, dict]:
@@ -116,7 +119,9 @@ class RunDocGate:
         names the run a command is taken from, and the history row's
         `reused` maps the command to it. The row's `test_counts` is what
         each `test` that ran counted in its own output, where any counted
-        (D7).
+        (D7). An app that the full test run left out stays out while nothing
+        of it changed (`_still_left_out`): the log and the row's `left_out`
+        name it, and it has no outcome.
 
         plan.md's `## Driver rulings` hold for their component alone: a
         `test` a gate ruling waives is skipped, a red an accept ruling
@@ -175,10 +180,13 @@ class RunDocGate:
         if over is not None:
             # on the record as the commands fill it, for a run that times out
             ds["gate_selection"] = over.cmds
-        gate = DocGateRun(root, log_path, tree, rulings, older or {}, over)
+        runs = [c for c in components if within is None or c in within]
+        left = {app: [c for c in names if c in runs] for app, names in
+                self._still_left_out(root, components, tree).items()}
+        gate = DocGateRun(root, log_path, tree, rulings, older or {}, over,
+                          {app: names for app, names in left.items() if names})
         try:
-            self._doc_gate_cmds(gate, [c for c in components
-                                       if within is None or c in within], at)
+            self._doc_gate_cmds(gate, runs, at)
         finally:
             # On a stop too, a timeout or a kill: the gate that runs next
             # on this tree takes what went green before it.
@@ -209,10 +217,13 @@ class RunDocGate:
 
     def _doc_gate_cmds(self, gate: DocGateRun, components: list[str],
                        at: dict | None) -> None:
-        """The gate's commands, verb by verb over `components`, into its log,
-        up to the first red. `at` is `_run_doc_gate`'s."""
+        """The gate's commands, verb by verb over those of `components` that
+        are not left out, into its log, up to the first red. `at` is
+        `_run_doc_gate`'s."""
         root, log_path, over = gate.root, gate.log_path, gate.over
         with open(log_path, "w") as log_file:
+            components = self._gate_leaves_out(root, components,
+                                               gate.left_out, log_file)
             for verb, component in ((v, c) for v in SWEEP_VERBS
                                     for c in components):
                 argv = ["kc", "project", verb, "--project", component]
@@ -243,14 +254,15 @@ class RunDocGate:
                    else {"repo": str(gate.root)}),
                 **({"reused": gate.reused} if gate.reused else {}),
                 **({"older": gate.older} if gate.older else {}),
+                **({"left_out": list(gate.left_out)} if gate.left_out else {}),
                 **({"test_counts": gate.counts} if gate.counts else {}),
                 **({"selection": {"repo": str(gate.root.resolve()),
                                   "cmds": list(by), "by": by}} if by else {})}
 
     def _doc_gate_ran(self, gate: DocGateRun) -> str:
         """Each command by its outcome, then the runs whose greens stood for
-        the others: the words of the line that shows what the gate left
-        out."""
+        the others, then the apps left out: the words of the line that shows
+        what the gate did not run."""
         by_outcome: dict[str, list[str]] = {}
         for argv, o, _ in gate.ran:
             by_outcome.setdefault(o, []).append(
@@ -268,7 +280,9 @@ class RunDocGate:
             + (["not run, an earlier green standing: "
                 + "; ".join(f"{', '.join(names)} ({run})"
                             for run, names in by_run.items())]
-               if gate.reused else []))
+               if gate.reused else [])
+            + ([self._apps_left_said(gate.left_out)]
+               if gate.left_out else []))
 
     @staticmethod
     def _selected_said(argv: list[str], over: DocSelecting | None) -> str:

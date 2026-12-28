@@ -185,6 +185,8 @@ class RunCourse:
             # state's first save — before the start is reported.
             "driver": dict(self._slice_lock.driver),
             "run_phase": "phases",
+            # its full test run can leave out an app the slice did not change
+            "by_app": True,
             "bases": {},
             "known_phases": [],
             "phases": {},

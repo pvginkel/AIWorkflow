@@ -33,6 +33,8 @@ from sweep_prompts import (
     PLACEMENTS,
     RED_FIX_AFTER_DELIVERY,
     RED_FIX_AFTER_RUN,
+    RED_FIX_AGAIN_APPS,
+    RED_FIX_AGAIN_EVERY,
 )
 
 # What becomes of one red row (`course`): its fixer committed a fix, so the
@@ -616,7 +618,8 @@ def section(loop, pid: str, rec: dict, text: str, planned: list) -> str:
     lines = [*head, "", f"The driver appended this phase for {run_said(n)}: "
              "make what is red below pass, under the red-phase contract of its "
              "dispatch. "
-             + ("Every suite runs again once it has merged."
+             + (("Every suite runs again" if loop._ran_whole() else
+                 "The full test run is made again") + " once it has merged."
                 if isinstance(n, int) else
                 "Once it has merged it is reviewed, and the slice is gated, "
                 "pushed and built again.")]
@@ -644,7 +647,9 @@ def writer_prompt(loop, phase_id: str, rec: dict, target, branch: str,
     full = isinstance(rec["sweep"], int)
     return EXECUTOR_RED_FIX_PROMPT.format(
         red_of="its full test run" if full else rec["sweep"],
-        after=RED_FIX_AFTER_RUN if full else RED_FIX_AFTER_DELIVERY,
+        after=RED_FIX_AFTER_RUN.format(
+            again=RED_FIX_AGAIN_EVERY if loop._ran_whole()
+            else RED_FIX_AGAIN_APPS) if full else RED_FIX_AFTER_DELIVERY,
         phase_id=phase_id, slice_name=loop.slice_name, target=rec["target"],
         plan_path=loop.plan_path, branch=branch, where=where,
         gate_hint=gate_hint, verdict_path=verdict_path,
@@ -699,6 +704,8 @@ class Asked:
         self.ids = phases_for(loop.state, row)
         self.had = phases_said(self.ids) if self.ids else "The test-fixer took it"
         self.ruled = loop._row_ruled(row)
+        self.again = ("every suite again" if loop._ran_whole()
+                      else "the full test run again")
         # red before what the slice wrote last, and green on a second run
         self.older = bool(self.ids and row.get("older"))
         self.passed = bool(row.get("passed")) and not self.older
@@ -756,7 +763,7 @@ class Asked:
                 {"label": fix,
                  "line": f"One {'further ' if ids else ''}phase in `{self.target}` "
                          "for this red, then "
-                         + ("every suite again." if self.full else
+                         + (f"{self.again}." if self.full else
                             "its review, the docs and the delivery again.")
                          + " Red after that asks you again."},
                 {"label": "Go on",

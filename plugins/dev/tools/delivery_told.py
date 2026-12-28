@@ -49,6 +49,7 @@ from tail_prompts import (
     DELIVERED_WAITS,
     DELIVERY_CHECK_ROW,
     DELIVERY_CHECKS_BLOCK,
+    DELIVERY_GATE_LEFT_OUT,
     DELIVERY_GATE_ROW,
     DELIVERY_GATES_BLOCK,
     DELIVERY_KEPT,
@@ -160,6 +161,8 @@ def _told_gates(loop) -> list[str]:
     return [DELIVERY_GATE_ROW.format(
                 root=repo, outcome=row["outcome"],
                 log=loop.slice_dir / f"delivery_gate_r{row['round']}.log")
+            + (DELIVERY_GATE_LEFT_OUT.format(apps=", ".join(row["left_out"]))
+               if row.get("left_out") else "")
             for repo, row in sorted(last.items())]
 
 

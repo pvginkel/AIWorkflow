@@ -22,9 +22,11 @@ from sweep_prompts import (
     SWEEP_EVERY_ROW,
     SWEEP_EVERY_UNMARKED_ROW,
     SWEEP_EVERY_UNRULED_ROW,
+    SWEEP_LEFT_OUT_NOTE,
     SWEEP_MOVED_LINE,
     SWEEP_NOTED_NOTE,
     SWEEP_RULINGS_NOTE,
+    SWEEP_STANCE_LEFT_OUT,
     SWEEP_STANCE_NO_GREEN,
     SWEEP_STANCE_NONE,
     SWEEP_UNRUNNABLE_NOTE,
@@ -123,18 +125,23 @@ class RunSweepRows:
         """The report as a dispatch carries it — every row with its log
         path, the repos whose base moved since (SWEEP_MOVED_LINE), then the
         stance the caller's dispatch takes on it. A sweep with no green row
-        takes the unverified stance, rows or none. No dispatch is handed a
+        takes the unverified stance, rows or none, but one that has none since
+        it left every app out. No dispatch is handed a
         red row that no ruling covers and nobody noted: the review and
         Acceptance both wait until the full test run holds none
         (red_run.py)."""
-        if not sweep["results"]:
+        left_out = sweep.get("left_out")
+        if not sweep["results"] and not left_out:
             return SWEEP_BLOCK.format(rows="- (nothing ran)", moved="",
                                       stance=SWEEP_STANCE_NONE)
         commits = sweep["commits"]
         ruled = self._ruled_rows(sweep["results"], commits)
         rows = "\n".join(self._sweep_lines(sweep, ruled))
-        stance = self._sweep_stance([outcome for outcome, _ in ruled],
-                                    green_stance)
+        stance = (self._sweep_stance([outcome for outcome, _ in ruled],
+                                     green_stance)
+                  if ruled else SWEEP_STANCE_LEFT_OUT)
+        if left_out:
+            stance += "\n\n" + SWEEP_LEFT_OUT_NOTE
         for o, ruling in ruled:
             if ruling is not None and o in ("waived", "accepted"):
                 self._report_ruling(ruling, "sweep")
@@ -148,10 +155,13 @@ class RunSweepRows:
     def _sweep_lines(self, sweep: dict, ruled: list[tuple[str, Ruling | None]]
                      ) -> list[str]:
         """The report's rows, each under its repo at the commit it ran on:
-        its outcome as `ruled` has it (`_ruled_rows`), and its log."""
+        its outcome as `ruled` has it (`_ruled_rows`), and its log. Behind
+        those of a repo, the apps of it that were left out."""
         commits, lines = sweep["commits"], []
-        through = {r["held"] for r in sweep["results"] if r.get("held")} \
-            - {r["repo"] for r in sweep["results"]}
+        left_out = sweep.get("left_out") or []
+        through = ({r["held"] for r in sweep["results"] if r.get("held")}
+                   | {repo for r in left_out for repo in r.get("held") or ()}
+                   ) - {r["repo"] for r in (*sweep["results"], *left_out)}
         for repo, sha in commits.items():
             if repo in through:     # by another repo's rows, which say so
                 continue
@@ -160,6 +170,9 @@ class RunSweepRows:
                       for r, (outcome, ruling) in zip(sweep["results"], ruled,
                                                       strict=True)
                       if r["repo"] == repo]
+            lines += [f"  - {r['app']} → left out, not run "
+                      f"({', '.join(r['components'])})"
+                      for r in left_out if r["repo"] == repo]
         return lines
 
     def _sweep_line(self, row: dict, outcome: str, ruling: Ruling | None,
@@ -279,7 +292,7 @@ class RunSweepRows:
         """Bail `service_oom_killed` on a sweep row a container's kill cut
         short, the sweep's record dropped with it: the memory the operator
         gives moves no head, and the resume runs the suites again."""
-        self.state["gate_sweep"] = None
+        self._drop_sweep()
         self._save_state()
         raise oom_killed_bailout(
             None, row["killed"],

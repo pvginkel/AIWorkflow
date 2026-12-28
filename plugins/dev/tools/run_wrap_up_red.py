@@ -70,9 +70,9 @@ class RunWrapUpRed:
         does not leave the wrap-up out: with the jobs it has, that would hold
         the push on every entry owed. It goes on record in `base_reds`, to be
         settled with the stage (`_wrap_up_decide`), as `noted` where the full
-        run noted every test of it, and with the repos that `moved` since that
-        run, any of which can have made it. Returns the log of the run without
-        them."""
+        run noted every test of it, as `left_out` where that run left its app
+        out, and with the repos that `moved` since that run, any of which can
+        have made it. Returns the log of the run without them."""
         cmd, name = runs[-1]["cmd"], root.name
         component, verb = gate_cmd_key(cmd.split())
         noted = self._noted_red(root, component) if verb == "test" else None
@@ -114,6 +114,8 @@ class RunWrapUpRed:
             "tests": bare["tests"] or sorted(bare.get("named", ())) or None,
             **({"flaky": lists} if flaky else {}),
             **({"noted": True} if known else {}),
+            **({"left_out": True} if self._was_left_out(root, component)
+               else {}),
             **({"moved": moved} if moved else {}),
             "logs": [*(run["log"] for run in runs), bare["log"]]})
         self._save_state()

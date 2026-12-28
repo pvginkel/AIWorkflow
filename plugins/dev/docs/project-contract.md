@@ -71,6 +71,12 @@ app's that is in none of its components runs every component of the app. One of 
 library's that every app uses among them, runs no component of another app but one that runs from
 the repository's root.
 
+**And which apps the full test run is of**: those that the slice changed, each with every component of
+it, and those that its plan names. The rest is left out, and is no green
+([run-tail.md](run-tail.md) § Full test run). So a change to a library at the top level, or to an app's
+commands in `.kubecoder/project.yaml`, runs the root app alone: a slice that can break another app by
+it names that app in its plan ([plan-template.md](plan-template.md)).
+
 **Two checks look within each app**, and tell it by where a file sits:
 
 - Identical code is a finding only where two or more copies are in one app ([§ 2](#refactor)).

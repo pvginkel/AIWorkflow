@@ -193,6 +193,7 @@ def test_the_outcomes_fold_where_alike():
                        ("clean", "done"),
                        ("findings", "issues"), ("critical", "issues"), ("blocked", "blocked"),
                        ("session_limit", "session_limit"), ("nothing_ran", "nothing_ran"),
+                       ("left_out", "left_out"),
                        ("amend", "amend"), ("proceed", "proceed"), ("merge", "merge"),
                        ("unheard_of", None), (None, None)):
         assert out({"role": "any", "outcome": word}) == want, word

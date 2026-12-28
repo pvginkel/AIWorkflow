@@ -82,6 +82,8 @@ REPO_LINT_ARGV = ["kc", "project", "lint"]
 # after it record it — and as a sweep row renders it.
 GATE_OUTCOME_LABELS = {"green": "GREEN", "red": "RED",
                        "nothing_ran": "nothing ran",
+                       # every app left out, none of which the slice changed
+                       "left_out": "left out",
                        # a sweep `test` row a gate ruling covers: not run
                        "waived": "WAIVED",
                        # red only because a `cexec` tool container is not in

@@ -91,6 +91,21 @@ it asks for its card. It does not block the push: those tests failing again
 are that red, not a finding and not a phase.\
 """
 
+# Appended to the stance where an app of a repo with several was left out, so
+# that neither the review nor Acceptance takes it for green.
+SWEEP_LEFT_OUT_NOTE = """\
+An app marked left out was not run at all: the slice had changed nothing of it
+and its plan does not name it. That is no green and no gap in the run: cite no
+suite of it as passing, and do not run one to make up for it. Once something of
+an app changes after that run, the driver's gate before the push runs it whole.\
+"""
+
+# The stance of a run that left every app out, so that it has no row.
+SWEEP_STANCE_LEFT_OUT = """\
+No command ran, and none was owed: the slice had changed no app of these repos,
+and its plan names none.\
+"""
+
 # The stance of a run in which no row passed though one was waived, accepted or
 # noted.
 SWEEP_STANCE_NO_GREEN = """\
@@ -114,8 +129,11 @@ PLACEMENTS = ("before_slice", "in_slice", "unplaced")
 # says is the slice's own, `{after}`, what runs on its commit, and `{per}`, what
 # a suite gets one round a.
 FIXER_RUN_OPENING = """\
-The full test run of slice {slice_name}, the driver's run of every suite once
+The full test run of slice {slice_name}, the driver's run of {suites} once
 the plan's phases have merged, is red on one suite, and you take it first."""
+# Its `{suites}`: the second where the run left an app out.
+FIXER_RUN_EVERY = "every suite"
+FIXER_RUN_APPS = "every suite of each app that it owes"
 FIXER_RUN_WENT = ("`{command}`, run in {root} on {base_branch}, went red, and "
                   "{again}. What the\n  runs left, copied before anything "
                   "else ran:")
@@ -124,8 +142,11 @@ A red you leave unsettled as `before_slice` goes into the slice's close-out
 report as a card request, and the run goes on without it. One you leave
 `unplaced` goes where the driver's own runs put it: a phase where that is in the
 slice, the same card request where it is not or they do not say."""
-FIXER_RUN_AFTER = ("The driver runs\neverything again on your commit, so do "
+FIXER_RUN_AFTER = ("The driver runs\n{again} on your commit, so do "
                    "not run `{command}` whole yourself")
+# Its `{again}`, in the same two cases.
+FIXER_AGAIN_EVERY = "everything again"
+FIXER_AGAIN_APPS = "those suites again"
 
 # `{mine}`: what becomes of a red the round hands back as this slice's bug. A
 # phase of the slice; but of Delivery's gate, the operator is asked first.
@@ -366,8 +387,11 @@ then write your verdict, with its handover, to {verdict_path}.
 {pointers}"""
 
 RED_FIX_AFTER_RUN = """\
-Once this phase has merged the driver runs every suite again, and a command of
+Once this phase has merged the driver runs {again}, and a command of
 the section still red there goes to the operator, not to a second phase."""
+# Its `{again}`: the second where the full test run left an app out.
+RED_FIX_AGAIN_EVERY = "every suite again"
+RED_FIX_AGAIN_APPS = "the full test run again"
 RED_FIX_AFTER_DELIVERY = """\
 Once this phase has merged it is reviewed, and the driver gates, pushes and
 builds the slice again. A command of the section still red then goes to the

@@ -516,6 +516,7 @@ A driver's gate is a kind of its own: the record's Work Unit covers "a driver's 
 | `timeout` | Timed out | A session that ran past its time limit. |
 | `invalid` | No verdict | A session that wrote no verdict, or one that does not read. |
 | `nothing_ran` | Nothing ran | A gate or sweep in which no command ran a check: neither green nor red. |
+| `left_out` | Left out | A gate or sweep with no command to run, since every app of its repositories was left out: the slice had changed none of them. |
 | `complete` | Complete | An older completion consult: the plan describes no outstanding work. |
 | `appended` | Appended | An older completion consult that appended phases for outstanding work. |
 | `flake` | Flake | An older completion consult that took every red as a flake, for the test-fixer. |

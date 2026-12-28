@@ -23,6 +23,8 @@ from sweep_prompts import (
     BEFORE_FIXES,
     BEFORE_KNOWN,
     BEFORE_UNKNOWN,
+    FIXER_AGAIN_APPS,
+    FIXER_AGAIN_EVERY,
     FIXER_BUILD_AFTER,
     FIXER_BUILD_AGAIN_GREEN,
     FIXER_BUILD_AGAIN_RED,
@@ -41,6 +43,8 @@ from sweep_prompts import (
     FIXER_MINE_LEFT_OUT,
     FIXER_MINE_PHASE,
     FIXER_RUN_AFTER,
+    FIXER_RUN_APPS,
+    FIXER_RUN_EVERY,
     FIXER_RUN_OPENING,
     FIXER_RUN_UNSETTLED,
     FIXER_RUN_WENT,
@@ -148,7 +152,7 @@ class RunSweepFixer:
             red["fixer"] = fixer["as"]
         self._mark_fixer_row(None, r, fixer)
         if fixer["as"] == "blocked" and full:
-            self.state["gate_sweep"] = None
+            self._drop_sweep()
         self._save_state()
         self.log(f"[test-fixer] {name} → `{fixer['as']}`"
                  + (f" (it answered `{fixer['outcome']}`)"
@@ -381,7 +385,9 @@ class RunSweepFixer:
             opening, unsettled = (FIXER_FIXES_BUILD_OPENING,
                                   FIXER_FIXES_BUILD_UNSETTLED)
             mine = FIXER_MINE_ASKED
+        whole = self._ran_whole()
         facts = {"slice_name": self.slice_name, "command": command,
+                 "suites": FIXER_RUN_EVERY if whole else FIXER_RUN_APPS,
                  "root": row["repo"], "base_branch": base,
                  "repo": Path(row["repo"]).name,
                  "commit": (build or {}).get("commit"),
@@ -389,7 +395,9 @@ class RunSweepFixer:
                  "mark": rerun_mark(row) or "none"}
         return {"opening": opening.format(**facts),
                 "went": went.format(again=again.format(**facts), **facts),
-                "unsettled": unsettled, "after": after.format(**facts),
+                "unsettled": unsettled, "after": after.format(
+                    again=FIXER_AGAIN_EVERY if whole else FIXER_AGAIN_APPS,
+                    **facts),
                 "mine": mine,
                 "per": ("round of the delivery" if row.get("delivery")
                         else "run")}

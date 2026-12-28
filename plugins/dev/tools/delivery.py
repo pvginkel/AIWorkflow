@@ -106,8 +106,8 @@ def _go_over(loop, rnd: dict, hold: bool) -> bool | str:
     """One pass over the steps, up to the first push it makes or follows: the
     round's end as `_deliver` returns it, or, for another pass, FIXED where a
     test-fixer's session ran, so that the hold is read again, else AGAIN."""
-    if not _made_ready(loop, rnd, hold):
-        return _back(loop, rnd, ORIGIN_RED)
+    if red := _made_ready(loop, rnd, hold):
+        return _back(loop, rnd, red)
     stood = {str(root): _ends(loop, root, base)[1]
              for root, base in _repos(loop)}
     fixers = loop.state.get("test_fixer_rounds", 0)
@@ -172,33 +172,44 @@ def _taken_up(loop) -> dict | None:
     return rnd
 
 
-def _made_ready(loop, rnd: dict, hold: bool) -> bool:
+def _made_ready(loop, rnd: dict, hold: bool) -> str | None:
     """What a pass opens with: the checkouts and the record as they stand, the
     hold where this pass reads it (`hold`), and the stops on whose commits go
-    out. False where origin's commits came in since the full test run, and the
-    suites run again for them are red."""
+    out. Then the full test run again, where origin's commits came in since it
+    or the plan names an app that it left out: why the round goes back where
+    that is red."""
     over_a_stop.clear(loop)     # the gate reads what is checked out
     _first_table(loop, rnd)
     note(loop)
     _take_in(loop, rnd)
     if hold:
         loop._owed_hold()
-    if not loop._push_on():
-        return True
-    going = [(root, base) for root, base in _going(loop)
-             if str(root) in rnd.get("only", (str(root),))]
-    another_run.hold(loop, going)
-    push_ask.hold(loop, going)
-    return not (loop.state.get("gate_sweep") or {}).get(
-        "origin_since") or loop._full_run_for_push()
+    owed = bool(loop._asked_since())
+    if loop._push_on():
+        going = [(root, base) for root, base in _going(loop)
+                 if str(root) in rnd.get("only", (str(root),))]
+        another_run.hold(loop, going)
+        push_ask.hold(loop, going)
+        owed = owed or bool((loop.state.get("gate_sweep") or {}).get(
+            "origin_since"))
+    return _tested(loop) if owed else None
+
+
+def _tested(loop) -> str | None:
+    """The full test run as the push needs it (`RunLoop._full_run_for_push`):
+    why the round goes back where that holds a red."""
+    asked = loop._asked_since() and not loop.state["gate_sweep"].get(
+        "origin_since")
+    return None if loop._full_run_for_push() else (
+        NAMED_RED if asked else ORIGIN_RED)
 
 
 def _origin_and_lease(loop, rnd: dict) -> tuple[bool, str | None]:
     """Origin's commits taken in, and the dev lease: (whether there is another
     pass, since origin moved or may have, why the round goes back instead)."""
     took = loop._takes_origin() and loop._take_test_origin()
-    if not loop._full_run_for_push():
-        return False, ORIGIN_RED
+    if red := _tested(loop):
+        return False, red
     if took:
         return True, None
     if _anything_owed(loop, rnd) and loop.devlock.configured \
@@ -230,6 +241,7 @@ def _nothing_owed(loop, rnd: dict) -> bool | str:
 
 
 ORIGIN_RED = "the full test run is red on what origin brought"
+NAMED_RED = "the full test run is red on an app that the plan names since"
 
 
 def _failed(loop, rnd: dict) -> bool:

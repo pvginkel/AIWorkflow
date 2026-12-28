@@ -40,6 +40,8 @@ class SiblingGateRun:
     # (argv, outcome, log) of each command that ran
     ran: list[tuple[list[str], str, str]] = field(default_factory=list)
     outcomes: list[str] = field(default_factory=list)       # of every command
+    # `_still_left_out`
+    left_out: dict[str, list[str]] = field(default_factory=dict)
     counts: list[dict] = field(default_factory=list)        # `_test_counts`
 
 
@@ -133,7 +135,9 @@ class RunWrapUpGate:
         command an earlier green of this
         run stands for on the branch's tree (`_earlier_green`, by the tail's
         rule: none of the component's files changed since the last sweep,
-        AIWF-313) is not run, the row's `reused` naming the run. A red a driver
+        AIWF-313) is not run, the row's `reused` naming the run; nor is an app
+        that sweep left out, while nothing of it changed (`_still_left_out`),
+        which the row's `left_out` names. A red a driver
         ruling accepts is not red, nor is one of a cexec tool this pod has not
         got. The first red ends the gate, and a command that times out is red.
         The run
@@ -176,28 +180,37 @@ class RunWrapUpGate:
             self.git("checkout", base, root=root)
         duration_s = int(time.monotonic() - t0)
         outcome = ("red" if "red" in gate.outcomes
-                   else "green" if "green" in gate.outcomes else "nothing_ran")
+                   else "green" if "green" in gate.outcomes
+                   else "left_out" if gate.left_out and not gate.outcomes
+                   else "nothing_ran")
         tail = _last_line(log_path)
         row = self._record(None, role, n, outcome, tail, None, duration_s,
                            extra={"repo": str(root),
                                   **({"reused": gate.reused}
                                      if gate.reused else {}),
                                   **({"older": older} if older else {}),
+                                  **({"left_out": list(gate.left_out)}
+                                     if gate.left_out else {}),
                                   **({"test_counts": gate.counts}
                                      if gate.counts else {})},
                            started_at=started)
         self._keep_gate(role, row, log_path)
         self.log(f"{label} gate #{n} → {GATE_OUTCOME_LABELS[outcome]} "
-                 f"({duration_s}s) {tail[:120]}")
+                 f"({duration_s}s) "
+                 + (f"{self._apps_left_said(gate.left_out)} — "
+                    if gate.left_out else "") + tail[:120])
         return outcome != "red", str(log_path)
 
     def _wrap_up_gate_cmds(self, gate: SiblingGateRun) -> None:
-        """That gate's commands, verb by verb over the repo's components, into
-        its log, up to the first red."""
+        """That gate's commands, verb by verb over the repo's components but
+        those left out, into its log, up to the first red."""
         components = kc_environment.load_project_dirs(gate.cwd)
+        gate.left_out = self._still_left_out(gate.root, components, gate.tree)
         with open(gate.log_path, "w") as log_file:
+            runs = self._gate_leaves_out(gate.root, components, gate.left_out,
+                                         log_file)
             for verb, component in ((v, c) for v in SWEEP_VERBS
-                                    for c in components):
+                                    for c in runs):
                 argv = ["kc", "project", verb, "--project", component]
                 outcome = self._wrap_up_gate_spared(gate, argv, verb,
                                                     component, log_file)

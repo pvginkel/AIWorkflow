@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The full test run, once the plan's last phase has merged: `kc project lint`, `build` and
-`test` for each component of every repo the run touched, the greens it takes from the gates
-before it, and its record.
+`test` for each component of every repo the run touched, but for the apps that one with several
+leaves out (run_sweep_apps.py), the greens it takes from the gates before it, and its record.
 
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
@@ -28,6 +28,7 @@ from gate_commands import (
     sweep_row_outcome,
 )
 from plan_rulings import Ruling
+from repo_apps import app_of
 
 
 @dataclass
@@ -42,9 +43,11 @@ class SweepRun:
     results: list[dict] = field(default_factory=list)
     commits: dict[str, str] = field(default_factory=dict)
     trees: dict[str, str] = field(default_factory=dict)
+    left_out: list[dict] = field(default_factory=list)  # `_sweep_leaves_out`
     # the run that a repo's rows are of, where they are kept from another
     since: dict[str, int] = field(default_factory=dict)
-    # the repos that hold the files of a component that ran in this one
+    # the repos that hold the files of a component that ran in this one, or of
+    # an app that it left out
     fresh: set[str | None] = field(default_factory=set)
 
     def stands(self, key: str) -> None:
@@ -55,6 +58,18 @@ class SweepRun:
             self.trees[resolved] = tree
         self.since[resolved] = (self.prev.get("since") or {}).get(
             resolved, self.prev["run"])
+
+    @property
+    def outcome(self) -> str:
+        """What the run came to: red only on a red row, since one that ran
+        nothing is not a failure, and green only on a green one. Where every
+        row ran nothing it proved nothing. Where it has no row since it left
+        every app out, there was nothing for it to prove."""
+        outcomes = {sweep_row_outcome(row) for row in self.results}
+        return ("red" if "red" in outcomes
+                else "green" if "green" in outcomes
+                else "left_out" if self.left_out and not outcomes
+                else "nothing_ran")
 
 
 class RunSweep:
@@ -110,15 +125,16 @@ class RunSweep:
         for the repos in `only` alone (None: for every one): each repo with
         those of its components that run, None for all of them. A component
         runs with the repo that holds its files (`_held_elsewhere`), so one of
-        a repo that is not in `only` may run by itself."""
+        a repo that is not in `only` may run by itself, or with the rest of
+        its app where the full test run left that out (`_whole_apps`)."""
         out: list[tuple[Path, set[str] | None]] = []
         for root in targets:
             if only is None or str(root) in only:
                 out.append((root, None))
             else:
-                out.append((root, {
+                out.append((root, self._whole_apps(root, {
                     name for name, repo in self._held_elsewhere(root).items()
-                    if repo in only}))
+                    if repo in only})))
         return out
 
     def _run_gate_sweep(self, targets: list[Path], heads: dict,
@@ -136,10 +152,14 @@ class RunSweep:
         one is not among them (`_run_in`). Its rows say so as `held`, the repo
         that holds them, which `commits` has as well. What another repo's
         commits do to a suite is not told apart by any green here: one on the
-        same tree stands whatever its siblings hold (`_earlier_green`)."""
+        same tree stands whatever its siblings hold (`_earlier_green`).
+
+        In a repo with several apps it is of those that `_apps_to_run` names,
+        each run whole, and the record has the others as `left_out`."""
         n = self.state["sweep_runs"] = self.state.get("sweep_runs", 0) + 1
         self._save_state()
         started = loop_basics._now_iso()
+        only = self._only_in(targets, only)
         self._progress_start("sweep", n, self._sweep_label(n),
                              track="check", why=self._resweep_why(heads))
         out_dir = self.slice_dir / "sweeps" / f"r{n}"
@@ -155,20 +175,18 @@ class RunSweep:
             self._sweep_repo(sweep, root, within)
         self._sweep_held_commits(sweep)
         duration_s = int(time.monotonic() - t0)
-        # Red only on a red row: a row that ran nothing is not a failure,
-        # and a sweep in which nothing ran at all proved nothing — it is not
-        # green either.
         outcomes = [sweep_row_outcome(r) for r in sweep.results]
-        outcome = ("red" if "red" in outcomes
-                   else "green" if "green" in outcomes else "nothing_ran")
+        outcome = sweep.outcome
         self._report_reds_gone(sweep, outcomes)
         self.state["gate_sweep"] = {
             "run": n, "commits": sweep.commits, "outcome": outcome,
             "green": outcome == "green", "ran_at": loop_basics._now_iso(),
             "trees": sweep.trees, "results": sweep.results,
+            **({"left_out": sweep.left_out} if sweep.left_out else {}),
             **({"since": sweep.since, "heads": heads}
                if only is not None else {}),
         }
+        self.state.pop("sweep_dropped", None)
         for row in sweep.results:
             if str(Path(row["repo"]).resolve()) not in sweep.since:
                 self._note_selection_red(n, row)
@@ -184,19 +202,14 @@ class RunSweep:
     def _sweep_repo(self, sweep: SweepRun, root: Path,
                     within: set[str] | None) -> None:
         """One repo's part of the full test run (`_run_in`): the rows of each
-        of its components, or of those in `within`, its other rows then as the
+        of its components but those of the apps that are left out, or of
+        those in `within`, its other rows and the apps left out then as the
         record before this one has them."""
-        key = str(root)
         away = self._held_elsewhere(root)
         if within is None:
-            sweep.commits[key] = sweep.heads[key]
+            sweep.commits[str(root)] = sweep.heads[str(root)]
         else:
-            if key not in (sweep.prev.get("commits") or {}):
-                return      # its first gate is Delivery's
-            sweep.results += [row for row in sweep.prev["results"]
-                              if row["repo"] == key
-                              and row["component"] not in within]
-            sweep.stands(key)
+            within = self._sweep_kept(sweep, root, within)
             if not within:
                 return
         # Read every root's manifest here, the invoking repo included:
@@ -206,11 +219,18 @@ class RunSweep:
         # A command a green of this run stands for is not run again
         # (AIWF-142): in the sweep after a red's fix, above all.
         tree = self._tree_now(root)
-        if tree and within is None:
-            sweep.trees[str(Path(root).resolve())] = tree
+        if within is None:
+            if tree:
+                sweep.trees[str(Path(root).resolve())] = tree
+            out = self._sweep_leaves_out(root, components, tree)
+            sweep.left_out += out
+            sweep.fresh.update(repo for row in out for repo in
+                               row.get("held") or ())
+            apps = {row["app"] for row in out}
+            within = {name for name in components if app_of(name) not in apps}
         ran: list[tuple[list[str], str, str]] = []
         for component, component_dir in components.items():
-            if within is not None and component not in within:
+            if component not in within:
                 continue
             for verb in SWEEP_VERBS:
                 row = self._sweep_row(sweep, root, component, component_dir,
@@ -220,6 +240,26 @@ class RunSweep:
                     sweep.fresh.add(away[component])
                 sweep.results.append(row)
         self._note_greens(root, tree, ran, f"sweep r{sweep.n}")
+
+    def _sweep_kept(self, sweep: SweepRun, root: Path,
+                    within: set[str]) -> set[str]:
+        """What `sweep` takes over of the repo at `root`, which it is not made
+        again in: the rows of the record before it but for the components
+        `within`, and the apps that it left out. Returns the components that
+        run there, none in a repo that no run took in: its first gate is
+        Delivery's."""
+        key = str(root)
+        if key not in (sweep.prev.get("commits") or {}):
+            return set()
+        kept = self._left_out_rows(sweep.prev, root)
+        apps = {row["app"] for row in kept}
+        within = {name for name in within if app_of(name) not in apps}
+        sweep.left_out += kept
+        sweep.results += [row for row in sweep.prev["results"]
+                          if row["repo"] == key
+                          and row["component"] not in within]
+        sweep.stands(key)
+        return within
 
     def _sweep_row(self, sweep: SweepRun, root: Path, component: str,
                    component_dir: Path, verb: str, tree: str | None,
@@ -244,9 +284,12 @@ class RunSweep:
     def _sweep_held_commits(sweep: SweepRun) -> None:
         """The commit of each repo that is swept through another's component
         alone: the one those rows ran on, now or in the run they are kept
-        from."""
-        for repo in dict.fromkeys(row["held"] for row in sweep.results
-                                  if row.get("held")):
+        from; and so of one whose app was left out, which is held against
+        it."""
+        for repo in dict.fromkeys([
+                *(row["held"] for row in sweep.results if row.get("held")),
+                *(repo for row in sweep.left_out
+                  for repo in row.get("held") or ())]):
             if repo in sweep.fresh:
                 sweep.commits.setdefault(repo, sweep.heads[repo])
             elif repo not in sweep.commits \
@@ -270,15 +313,20 @@ class RunSweep:
         """The run's history row, its debrief, its step's end and its
         announcement."""
         n = sweep.n
+        by_repo = self._left_out_by_repo(sweep.left_out)
+        left_out = "; ".join(f"{Path(repo).name}'s {', '.join(apps)}"
+                             for repo, apps in by_repo.items())
         reds = [self._red_name(r)
                 for r, o in zip(sweep.results, outcomes, strict=True)
                 if o == "red"]
         reused = {f"{Path(r['repo']).name}/{r['component']} {r['verb']}":
                   r["reused"] for r in sweep.results if r.get("reused")}
         self._record(None, "sweep", n, outcome,
-                     self._sweep_summary(reds, outcomes, len(reused)),
+                     self._sweep_summary(reds, outcomes, len(reused))
+                     + (f" (left out: {left_out})" if left_out else ""),
                      None, duration_s,
-                     extra={"reused": reused} if reused else None,
+                     extra={**({"reused": reused} if reused else {}),
+                            **({"left_out": by_repo} if by_repo else {})},
                      started_at=started)
         self._debrief("sweep", None, n, duration_s,
                       passed={"green": True, "red": False}.get(outcome))
@@ -286,7 +334,8 @@ class RunSweep:
         self.announce(f"full test run r{n} → "
                       + ("RED (" + ", ".join(reds) + ")" if reds
                          else GATE_OUTCOME_LABELS[outcome].lower())
-                      + f" ({duration_s}s)")
+                      + f" ({duration_s}s)"
+                      + (f", left out: {left_out}" if left_out else ""))
 
     @staticmethod
     def _sweep_summary(reds: list[str], outcomes: list[str],

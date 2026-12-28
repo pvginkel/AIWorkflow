@@ -371,6 +371,9 @@ DELIVERY_GATES_BLOCK = """\
 {rows}
 """
 DELIVERY_GATE_ROW = "  - {root}: {outcome}, its output in {log}"
+# Behind it, the apps the gate left out as the full test run had.
+DELIVERY_GATE_LEFT_OUT = ("; not run, and no green: {apps}, of which nothing "
+                          "changed")
 DELIVERY_CHECK_ROW = ("  - `{cmd}` in {root}, over what goes out up to "
                       "`{commit}`: {log}, and its files in {dir}")
 DELIVERY_UNREAD_ROW = ("  - {root}: NO CHECK of the project's reads what you "

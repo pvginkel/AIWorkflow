@@ -70,9 +70,12 @@ class RunGreens:
         component's change does to it. What says that is the sweep, which
         runs them all on one tree, so a green counts here from the last
         sweep on alone: one that sweep took or ran, or one a gate after it
-        ran (`_since_sweep`)."""
+        ran (`_since_sweep`). Of an app that sweep left out, only what a gate
+        after it ran counts at the tail, by any of these."""
         repo = str(Path(root).resolve())
         rows = self._green_rows(repo, component, verb)
+        if tail:
+            rows = self._greens_since(repo, component, rows)
         for g in rows:
             if g.get("tree") == tree:
                 return {**g, "why": "on the same tree"}
@@ -115,7 +118,8 @@ class RunGreens:
         stands on: those that sweep or a later gate ran, on their own, then
         the one the sweep took from an earlier gate, on the sweep's. Nothing
         where no sweep of this run took the repo in, nor for a command it
-        left red, which no gate has run green since."""
+        left red, or of an app it left out, which no gate has run green
+        since."""
         sweep = self.state.get("gate_sweep") or {}
         swept = (sweep.get("trees") or {}).get(repo)
         if not swept:
@@ -126,6 +130,8 @@ class RunGreens:
         for g in rows:
             if (g.get("sweep") or 0) >= since:
                 yield g["tree"], g
+        if self._was_left_out(repo, component):
+            return
         taken = self._green_of(Path(repo), component, verb, swept)
         if taken is not None:
             yield swept, taken
@@ -302,8 +308,10 @@ class RunGreens:
         if at is None:
             return None
         tree, manifest = at
-        rows = [g for g in self._green_rows(here, component, verb)
-                if g.get("manifest") == manifest
+        rows = self._green_rows(here, component, verb)
+        if tail:
+            rows = self._greens_since(here, component, rows)
+        rows = [g for g in rows if g.get("manifest") == manifest
                 or (tail and app_of(component) != ROOT_APP)]
         name = Path(repo).name
         for g in rows:

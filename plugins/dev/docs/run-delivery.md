@@ -19,7 +19,8 @@ costs nothing: a green counts on its tree, and within the round a check on its r
 
 1. **The hold**, below, on what the report owes, on whose commits would go out and on the repos
    nobody was asked about. Then the full test run again, in each repo that origin's commits came into
-   since ([run-tail.md](run-tail.md) § Full test run).
+   since, and in each where the plan names an app by now that it left out
+   ([run-tail.md](run-tail.md) § Full test run).
 2. **The gate** ([run-tail.md](run-tail.md) § The gates after the full test run), in every repo of
    the run that carries a kc manifest, a held one too, on the base as it would be pushed. A round of
    some repos alone has the others' components too whose files one of these holds
@@ -335,10 +336,10 @@ fix.
   With no order in the plan nothing is asked.
 
 **The round ends and the loop goes round again**, the devlock let go while the run writes, for a red
-phase, a full test run red on what origin brought, and a phase the plan gained. After a red build's
-phase come its review, the docs and another round, and no full test run: the next build is the
-second one. A test-fixer's commit in a round is gated and pushed with it and has no run of the doc
-phase behind it, unless a phase follows.
+phase, a full test run red on what origin brought or on an app that the plan names since, and a
+phase the plan gained. After a red build's phase come its review, the docs and another round, and no
+full test run: the next build is the second one. A test-fixer's commit in a round is gated and
+pushed with it and has no run of the doc phase behind it, unless a phase follows.
 
 **What the acceptance session commits behind a delivery** goes out in another round, with another
 acceptance round behind it, and so does what a failed rollout kept back. Each costs a push and a

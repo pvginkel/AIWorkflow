@@ -55,6 +55,26 @@ carries a kc manifest, the spec repo aside. It takes a moved origin first where 
 origin ([run-delivery.md](run-delivery.md) § Delivery, *Origin*). Its record is `gate_sweep`,
 stamped with each repo's commit, and its logs are in `<slice>/sweeps/r<N>/`.
 
+**In a repo with several apps** ([project-contract.md](project-contract.md) § Several apps in one
+repository) **it is of the apps that the slice changed and of those that its plan names** (`## Apps
+that run too`, [plan-template.md](plan-template.md)). Each runs whole, every component of it, and
+nothing of the others does (`run_sweep_apps.py`).
+
+- **What the slice changed** is its net diff there, from the commit before its work to where the base
+  stands, with origin's commits left out. A file counts for the app whose folder holds it, and beside
+  that for the app of a component that names it (`[[component_paths]]`). One that no app's folder
+  holds is the root app's alone. Work in another repo that holds a component's files changes that
+  component's app.
+- **Where the slice made nothing, no app runs** but one that the plan names. The repo a run starts from
+  can be such a one, since the run takes it in whether or not a phase works there.
+- **Where the driver cannot tell, every app runs**, and the log says why: git cannot compare the trees,
+  or a phase worked there whose commits are not on record. One such phase is enough, since the commit
+  before the slice's work may then be a later one that hides what the phase did.
+- **An app that is left out is no green.** It has no row. The record, the log, the slice review and
+  Acceptance have it by name as left out, and what the gates behind the run make of it is below (§ The
+  gates after the full test run). A run that left out every app has nothing to be unverified for, and
+  the slice goes on.
+
 **A run that holds no red stands for the rest of the run**, whatever merges after it: a later phase
 has its own gate, and what is written behind it has the gates after it. While any commit had the
 suites run whole again, they ran some five times a slice. It is made again only
@@ -62,18 +82,26 @@ suites run whole again, they ran some five times a slice. It is made again only
 - after something was done about a red in it: a fix is in the tree, or its red phase has merged;
 - once a repo of the run has moved, where nothing in it ran: that is unverified, and proves nothing;
 - where the `gate` ruling that waived one of its rows was withdrawn;
+- where the plan names an app by now that it left out, before the push at the latest;
 - before the push, in each repo that origin's commits came into since: taken by the driver or merged
   in a phase's branch, in a shared repo and in one the run never covered too; or by a hand that
   brought the base onto its origin, but only in a repo that the run covered, and not in a shared
   one, where every session's do. A red they brought is measured there against origin's side, where
   the gate before the push would put it to the operator. The take is on record before the base
   moves, so that no stop loses it. No review waits for that run;
-- after the wrap-up, where its gate met a red of the base's and a repo has moved since (§ Wrap-up).
+- after the wrap-up, where its gate met a red of the base's and a repo has moved since, or in an app
+  that the run left out (§ Wrap-up).
 
-In the last two it runs in those repos alone. Any other keeps its rows, the commit they are of and
+In the last three it runs in those repos alone. Any other keeps its rows, the commit they are of and
 its greens (`since`), as a green on an unchanged tree stands whatever a sibling holds: PilotDeploy's
 origin moves with every green build of PilotApp's, and would have PilotApp's suites run whole again
-under the lease for a line of image tags.
+under the lease for a line of image tags. It keeps the apps it left out too, on the tree they were
+left out on.
+
+**A run made again in a repo never leaves out an app that the one before it ran there.** It is of
+those, of each that anything changed since, origin's commits among it, and of the app of the red it is
+made for. By the slice's diff alone a red would go off the record: a red phase may have changed
+nothing, and the wrap-up's gate can meet a red of the base's in an app that was left out.
 
 **A row.** Every run takes, row by row, a green that an earlier gate recorded on the row's tree
 ([run-phase.md](run-phase.md) § The per-phase round, *A green the driver ran*). A command kc says
@@ -249,7 +277,8 @@ the phases under review:
   wrap-up's are none of them, since what it fixes has no reviewer
   ([close-out.md](close-out.md#the-wrap-up)).
 - **The full test run's report as fact**: a green row is not run again, a noted one is no finding,
-  and a repo whose base moved since, or that the run did not cover, is named.
+  and an app that was left out, and a repo whose base moved since or that the run did not cover, is
+  named.
 
 **Every diff the driver hands an agent is redacted.** Each line inside a Secret's `data:` or
 `stringData:` is a stub, `[Secret <name>: N data lines]` (`tools/redact_secrets.py`): slice 050's
@@ -369,10 +398,11 @@ settled: the gate goes on to the commands behind it.
 - A flake, and a red of the base's where no repo has moved since the full test run, is entered as a
   defect with a card request.
 - A red of the base's **once a repo has moved** since, or in one that run never covered, was perhaps
-  made by a phase that merged after it, a fix phase that breaks a build no phase gate runs. So the
-  full test run is made again before the docs, in that repo and those that moved, and its red goes
-  the way of any (§ A red full test run). The wrap-up does not run again. A command green there was
-  a flake after all, and is entered as one.
+  made by a phase that merged after it, a fix phase that breaks a build no phase gate runs. One in
+  an app that the run left out nobody has run at all. So the full test run is made again before the
+  docs, in that repo and those that moved, and its red goes the way of any (§ A red full test run).
+  The wrap-up does not run again. A command green there was a flake after all, and is entered as
+  one.
 
 **The wrap-up is never a reason to stop a run.** A timeout, a missing verdict, a `blocked`, changes
 it left uncommitted, a commit outside its branches, a red of its own, or an error of the driver's in
@@ -473,6 +503,17 @@ among it ([run-delivery.md](run-delivery.md) § Delivery); and the fixes pass's
 that changed*), and it ends at its first red. A command that ran nothing is not red, and what a
 ruling covers holds nothing up, for its component alone. A repo the full test run never took in runs
 whole. Delivery's gates are counted over every repo, `delivery_gate_r<N>.log`.
+
+**An app that the full test run left out stays out while nothing of it changed** since the tree it was
+left out on (`run_left_out.py`). The gate's log and its history row name it.
+
+- After any change of it, one of text alone among them, every component of it runs, but for what a gate
+  had green since. None has a green from before: the full test run took none for it.
+- Nothing takes it for green: no bare command from its components, no selection as the green it counts
+  from. It is no red, and no "nothing ran" either.
+- One of its components that runs from the repo's root is a gate's for a file that no app's folder holds
+  ([run-phase.md](run-phase.md) § The per-phase round), and then runs by itself.
+- Where git cannot say what changed since, no app is left out.
 
 **A project can have them run a selection of its tests** (`[doc_gate] selection`, off by default,
 AIWF-345, [project-contract.md](project-contract.md) § A selection at the gates after the full test
