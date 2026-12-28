@@ -8,6 +8,7 @@ and its other parts through `self`.
 
 import subprocess
 import time
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -17,9 +18,29 @@ from close_out_text import _join
 from driver_config import GATE_TIMEOUT
 from failed_tests import failed_tests_env
 from gate_commands import GATE_OUTCOME_LABELS, SWEEP_VERBS, kc_outcome
-from gate_output import _file_size, _test_counts
+from gate_output import _file_size, _last_line, _test_counts
 from kc_environment import kill_text, killed_containers, oom_killed_bailout, unavailable_tool
 from loop_errors import Bailout
+
+
+@dataclass
+class SiblingGateRun:
+    """One run of the wrap-up's gate in a repo other than the primary
+    (`_wrap_up_sibling_gate`): what it goes by, and what its commands came
+    to, in the order they ran."""
+    root: Path
+    cwd: Path                       # where its commands run
+    log_path: Path
+    waivers: list                   # the gate rulings
+    accepts: list                   # the accept rulings
+    older: dict[str, str]           # a command passed over: the log of its red
+    at: dict | None                 # the caller's: the command it is on
+    tree: str | None = None         # the tree of the branch
+    reused: dict[str, str] = field(default_factory=dict)    # a command: its run
+    # (argv, outcome, log) of each command that ran
+    ran: list[tuple[list[str], str, str]] = field(default_factory=list)
+    outcomes: list[str] = field(default_factory=list)       # of every command
+    counts: list[dict] = field(default_factory=list)        # `_test_counts`
 
 
 class RunWrapUpGate:
@@ -141,113 +162,130 @@ class RunWrapUpGate:
                  "since each component's last green)")
         self.git("checkout", branch, root=root)
         t0 = time.monotonic()
-        reused: dict[str, str] = {}
-        ran: list[tuple[list[str], str, str]] = []
-        outcomes: list[str] = []
-        counts: list[dict] = []
-        tree = None
         rulings = self._current_rulings()
-        waivers = [(r, t) for r, t in rulings if r.kind == "gate"]
-        accepts = [(r, t) for r, t in rulings if r.kind == "accept"]
+        gate = SiblingGateRun(
+            root, target.gate_cwd, log_path,
+            waivers=[(r, t) for r, t in rulings if r.kind == "gate"],
+            accepts=[(r, t) for r, t in rulings if r.kind == "accept"],
+            older=older or {}, at=at)
         try:
-            tree = self._tree_now(root)
-            components = kc_environment.load_project_dirs(target.gate_cwd)
-            with open(log_path, "w") as log_file:
-                for verb, component in ((v, c) for v in SWEEP_VERBS
-                                        for c in components):
-                    argv = ["kc", "project", verb, "--project", component]
-                    cmd = " ".join(argv)
-                    if cmd in (older or {}):
-                        log_file.write(f"$ {cmd} → not run: its red is not "
-                                       f"these commits' ({older[cmd]})\n")
-                        outcomes.append("older")
-                        continue
-                    waiver = (self._covering(waivers, root, component)
-                              if verb == "test" else None)
-                    if waiver is not None:
-                        log_file.write(f"$ {cmd} → waived by plan.md's `## "
-                                       "Driver rulings` (substitute: "
-                                       f"{waiver.substitute_text})\n")
-                        self.log(f"{label} `{cmd}` in {root.name} is waived by "
-                                 "plan.md's `## Driver rulings` (substitute: "
-                                 f"{waiver.substitute_text}) — not run")
-                        self._report_ruling(waiver, "wrap-up gate")
-                        outcomes.append("waived")
-                        continue
-                    found = self._earlier_green(root, argv, tree, tail=True)
-                    if found is not None:
-                        log_file.write(f"$ {cmd} → not run: "
-                                       f"{self._earlier_said(found)}\n")
-                        reused[cmd] = found["run"]
-                        outcomes.append(found["outcome"])
-                        continue
-                    log_file.write(f"$ {cmd}\n")
-                    log_file.flush()
-                    start, began = _file_size(log_path), datetime.now(UTC)
-                    given: tuple = ()
-                    if at is not None:
-                        at.update(cmd=cmd, late=False, start=start)
-                        given = (failed_tests_env(argv, log_path),)
-                    try:
-                        outcome = kc_outcome(self._wrap_up_gate_exec(
-                            argv, target.gate_cwd, log_file, *given))
-                    except subprocess.TimeoutExpired:
-                        log_file.write(f"→ timed out after {GATE_TIMEOUT}s\n")
-                        outcomes.append("red")
-                        if at is not None:
-                            at["late"] = True
-                        break
-                    log_file.flush()
-                    accept = (self._covering(
-                        [(r, t) for r, t in accepts if r.verb == verb], root,
-                        component) if outcome == "red" else None)
-                    if accept is not None:
-                        outcome = "accepted"
-                        log_file.write("→ RED, accepted by plan.md's `## "
-                                       f"Driver rulings` ({accept.why})\n")
-                        self.log(f"{label} `{cmd}` in {root.name} is red, "
-                                 "accepted by plan.md's `## Driver rulings` "
-                                 f"({accept.why}) — the gate goes on")
-                        self._report_ruling(accept, "wrap-up gate")
-                    elif outcome == "red" and (
-                            tool := unavailable_tool(log_path, start)):
-                        outcome = "unrunnable"
-                        self.log(f"{label} `{cmd}` in {root.name} unrunnable "
-                                 f"— cexec tool `{tool}` is not in this "
-                                 "environment")
-                    if outcome == "red":
-                        self._wrap_up_kill_check(root, argv, began, log_path,
-                                                 label, start)
-                    if verb == "test":
-                        counts += _test_counts(
-                            log_path, start, _file_size(log_path), component,
-                            root.name) or []
-                    ran.append((argv, outcome, str(log_path)))
-                    outcomes.append(outcome)
-                    if outcome == "red":
-                        break
+            gate.tree = self._tree_now(root)
+            self._wrap_up_gate_cmds(gate)
         finally:
-            self._note_greens(root, tree, ran, f"{role} r{n}")
+            self._note_greens(root, gate.tree, gate.ran, f"{role} r{n}")
             self.git("checkout", base, root=root)
         duration_s = int(time.monotonic() - t0)
-        outcome = ("red" if "red" in outcomes
-                   else "green" if "green" in outcomes else "nothing_ran")
-        try:
-            lines = [ln for ln in log_path.read_text().splitlines()
-                     if ln.strip()]
-        except OSError:
-            lines = []
-        tail = lines[-1] if lines else ""
+        outcome = ("red" if "red" in gate.outcomes
+                   else "green" if "green" in gate.outcomes else "nothing_ran")
+        tail = _last_line(log_path)
         row = self._record(None, role, n, outcome, tail, None, duration_s,
                            extra={"repo": str(root),
-                                  **({"reused": reused} if reused else {}),
+                                  **({"reused": gate.reused}
+                                     if gate.reused else {}),
                                   **({"older": older} if older else {}),
-                                  **({"test_counts": counts} if counts else {})},
+                                  **({"test_counts": gate.counts}
+                                     if gate.counts else {})},
                            started_at=started)
         self._keep_gate(role, row, log_path)
         self.log(f"{label} gate #{n} → {GATE_OUTCOME_LABELS[outcome]} "
                  f"({duration_s}s) {tail[:120]}")
         return outcome != "red", str(log_path)
+
+    def _wrap_up_gate_cmds(self, gate: SiblingGateRun) -> None:
+        """That gate's commands, verb by verb over the repo's components, into
+        its log, up to the first red."""
+        components = kc_environment.load_project_dirs(gate.cwd)
+        with open(gate.log_path, "w") as log_file:
+            for verb, component in ((v, c) for v in SWEEP_VERBS
+                                    for c in components):
+                argv = ["kc", "project", verb, "--project", component]
+                outcome = self._wrap_up_gate_spared(gate, argv, verb,
+                                                    component, log_file)
+                if outcome is None:
+                    outcome = self._wrap_up_gate_cmd(gate, argv, verb,
+                                                     component, log_file)
+                gate.outcomes.append(outcome)
+                if outcome == "red":
+                    break
+
+    def _wrap_up_gate_spared(self, gate: SiblingGateRun, argv: list[str],
+                             verb: str, component: str, log_file
+                             ) -> str | None:
+        """The outcome of a command of that gate which is not run, None where
+        it is to run: one whose red is not these commits', a `test` that a
+        ruling waives, or one an earlier green stands for."""
+        root, cmd = gate.root, " ".join(argv)
+        if cmd in gate.older:
+            log_file.write(f"$ {cmd} → not run: its red is not "
+                           f"these commits' ({gate.older[cmd]})\n")
+            return "older"
+        waiver = (self._covering(gate.waivers, root, component)
+                  if verb == "test" else None)
+        if waiver is not None:
+            log_file.write(f"$ {cmd} → waived by plan.md's `## "
+                           "Driver rulings` (substitute: "
+                           f"{waiver.substitute_text})\n")
+            self.log(f"[wrap-up] `{cmd}` in {root.name} is waived by "
+                     "plan.md's `## Driver rulings` (substitute: "
+                     f"{waiver.substitute_text}) — not run")
+            self._report_ruling(waiver, "wrap-up gate")
+            return "waived"
+        found = self._earlier_green(root, argv, gate.tree, tail=True)
+        if found is None:
+            return None
+        log_file.write(f"$ {cmd} → not run: {self._earlier_said(found)}\n")
+        gate.reused[cmd] = found["run"]
+        return found["outcome"]
+
+    def _wrap_up_gate_cmd(self, gate: SiblingGateRun, argv: list[str],
+                          verb: str, component: str, log_file) -> str:
+        """One command of that gate, run: its outcome, the accept rulings and
+        a missing tool applied. One past GATE_TIMEOUT is red, and not in
+        `ran`."""
+        root, log_path, at = gate.root, gate.log_path, gate.at
+        cmd = " ".join(argv)
+        log_file.write(f"$ {cmd}\n")
+        log_file.flush()
+        start, began = _file_size(log_path), datetime.now(UTC)
+        given: tuple = ()
+        if at is not None:
+            at.update(cmd=cmd, late=False, start=start)
+            given = (failed_tests_env(argv, log_path),)
+        try:
+            outcome = kc_outcome(self._wrap_up_gate_exec(
+                argv, gate.cwd, log_file, *given))
+        except subprocess.TimeoutExpired:
+            log_file.write(f"→ timed out after {GATE_TIMEOUT}s\n")
+            if at is not None:
+                at["late"] = True
+            return "red"
+        log_file.flush()
+        accept = (self._covering(
+            [(r, t) for r, t in gate.accepts if r.verb == verb], root,
+            component) if outcome == "red" else None)
+        if accept is not None:
+            outcome = "accepted"
+            log_file.write("→ RED, accepted by plan.md's `## "
+                           f"Driver rulings` ({accept.why})\n")
+            self.log(f"[wrap-up] `{cmd}` in {root.name} is red, "
+                     "accepted by plan.md's `## Driver rulings` "
+                     f"({accept.why}) — the gate goes on")
+            self._report_ruling(accept, "wrap-up gate")
+        elif outcome == "red" and (
+                tool := unavailable_tool(log_path, start)):
+            outcome = "unrunnable"
+            self.log(f"[wrap-up] `{cmd}` in {root.name} unrunnable "
+                     f"— cexec tool `{tool}` is not in this "
+                     "environment")
+        if outcome == "red":
+            self._wrap_up_kill_check(root, argv, began, log_path,
+                                     "[wrap-up]", start)
+        if verb == "test":
+            gate.counts += _test_counts(
+                log_path, start, _file_size(log_path), component,
+                root.name) or []
+        gate.ran.append((argv, outcome, str(log_path)))
+        return outcome
 
     def _wrap_up_kill_check(self, root: Path, argv: list[str], since: datetime,
                             log_path: Path, label: str, start: int) -> None:

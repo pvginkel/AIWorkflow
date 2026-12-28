@@ -127,57 +127,74 @@ class RunSweepRows:
         red row that no ruling covers and nobody noted: the review and
         Acceptance both wait until the full test run holds none
         (red_run.py)."""
-        moved = ""
         if not sweep["results"]:
-            rows, stance = "- (nothing ran)", SWEEP_STANCE_NONE
-        else:
-            commits = sweep["commits"]
-            ruled = self._ruled_rows(sweep["results"], commits)
-            lines = []
-            through = {r["held"] for r in sweep["results"] if r.get("held")} \
-                - {r["repo"] for r in sweep["results"]}
-            for repo, sha in commits.items():
-                if repo in through:     # by another repo's rows, which say so
-                    continue
-                lines.append(f"- {Path(repo).name} @ {sha[:12]}:")
-                for r, (outcome, ruling) in zip(sweep["results"], ruled,
-                                                strict=True):
-                    if r["repo"] != repo:
-                        continue
-                    note = (red_run.noted(self.state, r, commits)
-                            if outcome == "noted" else None)
-                    lines.append(f"  - {r['component']} {r['verb']} → "
-                                 f"{self._row_label(r, outcome, ruling, note)}"
-                                 + (f", its files in {Path(r['held']).name} @ "
-                                    f"{commits.get(r['held'], '?')[:12]}"
-                                    if r.get("held") else "")
-                                 + (f" — {r['log']}" if r.get("log") else ""))
-            rows = "\n".join(lines)
-            outcomes = [outcome for outcome, _ in ruled]
-            ruled_any = any(o in ("waived", "accepted") for o in outcomes)
-            every_row = (SWEEP_EVERY_UNMARKED_ROW if "noted" in outcomes
-                         else SWEEP_EVERY_UNRULED_ROW if ruled_any
-                         else SWEEP_EVERY_ROW)
-            stance = (green_stance.format(every_row=every_row)
-                      if "green" in outcomes and "red" not in outcomes
-                      else SWEEP_STANCE_NO_GREEN
-                      if ruled_any or "noted" in outcomes
-                      else SWEEP_STANCE_NONE)
-            if ruled_any:
-                stance += "\n\n" + SWEEP_RULINGS_NOTE
-            if "noted" in outcomes:
-                stance += "\n\n" + SWEEP_NOTED_NOTE
-            if "unrunnable" in outcomes:
-                stance += "\n\n" + SWEEP_UNRUNNABLE_NOTE
-            for o, ruling in ruled:
-                if ruling is not None and o in ("waived", "accepted"):
-                    self._report_ruling(ruling, "sweep")
-            now = self._sweep_heads([Path(repo) for repo in commits])
-            gone_on = [Path(repo).name for repo, sha in commits.items()
-                       if now[repo] != sha]
-            if gone_on:
-                moved = SWEEP_MOVED_LINE.format(repos=_join(gone_on))
+            return SWEEP_BLOCK.format(rows="- (nothing ran)", moved="",
+                                      stance=SWEEP_STANCE_NONE)
+        commits = sweep["commits"]
+        ruled = self._ruled_rows(sweep["results"], commits)
+        rows = "\n".join(self._sweep_lines(sweep, ruled))
+        stance = self._sweep_stance([outcome for outcome, _ in ruled],
+                                    green_stance)
+        for o, ruling in ruled:
+            if ruling is not None and o in ("waived", "accepted"):
+                self._report_ruling(ruling, "sweep")
+        now = self._sweep_heads([Path(repo) for repo in commits])
+        gone_on = [Path(repo).name for repo, sha in commits.items()
+                   if now[repo] != sha]
+        moved = (SWEEP_MOVED_LINE.format(repos=_join(gone_on)) if gone_on
+                 else "")
         return SWEEP_BLOCK.format(rows=rows, moved=moved, stance=stance)
+
+    def _sweep_lines(self, sweep: dict, ruled: list[tuple[str, Ruling | None]]
+                     ) -> list[str]:
+        """The report's rows, each under its repo at the commit it ran on:
+        its outcome as `ruled` has it (`_ruled_rows`), and its log."""
+        commits, lines = sweep["commits"], []
+        through = {r["held"] for r in sweep["results"] if r.get("held")} \
+            - {r["repo"] for r in sweep["results"]}
+        for repo, sha in commits.items():
+            if repo in through:     # by another repo's rows, which say so
+                continue
+            lines.append(f"- {Path(repo).name} @ {sha[:12]}:")
+            lines += [self._sweep_line(r, outcome, ruling, commits)
+                      for r, (outcome, ruling) in zip(sweep["results"], ruled,
+                                                      strict=True)
+                      if r["repo"] == repo]
+        return lines
+
+    def _sweep_line(self, row: dict, outcome: str, ruling: Ruling | None,
+                    commits: dict) -> str:
+        """One row of the report, `commits` those of its full test run."""
+        note = (red_run.noted(self.state, row, commits)
+                if outcome == "noted" else None)
+        return (f"  - {row['component']} {row['verb']} → "
+                f"{self._row_label(row, outcome, ruling, note)}"
+                + (f", its files in {Path(row['held']).name} @ "
+                   f"{commits.get(row['held'], '?')[:12]}"
+                   if row.get("held") else "")
+                + (f" — {row['log']}" if row.get("log") else ""))
+
+    @staticmethod
+    def _sweep_stance(outcomes: list[str], green_stance: str) -> str:
+        """The stance a dispatch takes on the report, by the rows' outcomes as
+        the rulings leave them, and what it says of those that are neither
+        green nor red."""
+        ruled_any = any(o in ("waived", "accepted") for o in outcomes)
+        every_row = (SWEEP_EVERY_UNMARKED_ROW if "noted" in outcomes
+                     else SWEEP_EVERY_UNRULED_ROW if ruled_any
+                     else SWEEP_EVERY_ROW)
+        stance = (green_stance.format(every_row=every_row)
+                  if "green" in outcomes and "red" not in outcomes
+                  else SWEEP_STANCE_NO_GREEN
+                  if ruled_any or "noted" in outcomes
+                  else SWEEP_STANCE_NONE)
+        if ruled_any:
+            stance += "\n\n" + SWEEP_RULINGS_NOTE
+        if "noted" in outcomes:
+            stance += "\n\n" + SWEEP_NOTED_NOTE
+        if "unrunnable" in outcomes:
+            stance += "\n\n" + SWEEP_UNRUNNABLE_NOTE
+        return stance
 
     @staticmethod
     def _red_evidence(row: dict) -> list[str]:

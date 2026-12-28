@@ -10,6 +10,7 @@ and its other parts through `self`.
 import subprocess
 import time
 from collections.abc import Collection
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -26,7 +27,14 @@ from gate_commands import (
     is_test_cmd,
     kc_outcome,
 )
-from gate_output import MTIME_SLACK_S, TEST_RESULTS_DIR, _file_size, _test_counts, tree_sigs
+from gate_output import (
+    MTIME_SLACK_S,
+    TEST_RESULTS_DIR,
+    _file_size,
+    _last_line,
+    _test_counts,
+    tree_sigs,
+)
 from kc_environment import (
     kill_text,
     killed_containers,
@@ -37,6 +45,38 @@ from kc_environment import (
 from loop_errors import Bailout
 from loop_git import every_changed_file
 from plan_rulings import Ruling
+
+
+@dataclass
+class DocGateRun:
+    """One run of the gate after the full test run (`_run_doc_gate`): what it
+    runs on, and what its commands came to, in the order they ran."""
+    root: Path
+    log_path: Path
+    tree: str | None                # the tree it began on
+    rulings: list                   # the gate and accept rulings on its repo
+    older: dict[str, str]           # a command passed over: the log of its red
+    over: DocSelecting | None       # its tests' selections, where they select
+    reused: dict[str, str] = field(default_factory=dict)    # a command: its run
+    # (argv, outcome, log) of each command that ran
+    ran: list[tuple[list[str], str, str]] = field(default_factory=list)
+    outcomes: dict[str, str] = field(default_factory=dict)  # of every command
+    counts: list[dict] = field(default_factory=list)        # `_test_counts`
+
+    @property
+    def outcome(self) -> str:
+        """What the gate comes to."""
+        seen = set(self.outcomes.values())
+        return ("red" if "red" in seen
+                else "green" if "green" in seen else "nothing_ran")
+
+    @property
+    def selected(self) -> dict[str, dict]:
+        """Each command that went green or red over a selection: what it
+        selected by."""
+        return {cmd: self.over.cmds[cmd] for cmd, o in self.outcomes.items()
+                if self.over is not None and cmd in self.over.cmds
+                and o in ("green", "red")}
 
 
 class RunDocGate:
@@ -115,8 +155,6 @@ class RunDocGate:
         started = loop_basics._now_iso()
         log_path = self.slice_dir / f"{stem}_r{n}.log"
         tree = self._tree_now(root)
-        reused: dict[str, str] = {}
-        ran: list[tuple[list[str], str, str]] = []
         rulings = [(r, t) for r, t in self._current_rulings()
                    if r.kind in ("gate", "accept")
                    and self._covering([(r, t)], root, None)]
@@ -127,8 +165,6 @@ class RunDocGate:
                  "since each component's last green"
                  + (", its tests a selection)" if selects else ")"))
         t0 = time.monotonic()
-        outcomes: dict[str, str] = {}
-        counts: list[dict] = []
         # Read at the gate, as the sweep reads it: a phase may have
         # registered a component since the run started.
         components = kc_environment.load_project_dirs(root)
@@ -139,94 +175,100 @@ class RunDocGate:
         if over is not None:
             # on the record as the commands fill it, for a run that times out
             ds["gate_selection"] = over.cmds
+        gate = DocGateRun(root, log_path, tree, rulings, older or {}, over)
         try:
-            with open(log_path, "w") as log_file:
-                for verb, component in ((v, c) for v in SWEEP_VERBS
-                                        for c in components
-                                        if within is None or c in within):
-                    argv = ["kc", "project", verb, "--project", component]
-                    cmd = " ".join(argv)
-                    if cmd in (older or {}):
-                        log_file.write(f"$ {cmd} → not run: its red is not "
-                                       f"these commits' ({older[cmd]})\n")
-                        outcomes[cmd] = "older"
-                        continue
-                    if at is not None:
-                        log_file.flush()
-                        at.update(cmd=cmd, start=_file_size(log_path))
-                    outcomes[cmd] = self._doc_gate_cmd(
-                        argv, verb, component, rulings, log_file, log_path,
-                        tree=tree, reused=reused, counts=counts,
-                        **({"over": over} if over is not None else {}),
-                        **({"listed": True} if at is not None else {}),
-                        **({} if self._is_primary(root) else {"root": root}))
-                    if cmd not in reused:
-                        ran.append((argv, outcomes[cmd], str(log_path)))
-                    if outcomes[cmd] == "red":
-                        break
+            self._doc_gate_cmds(gate, [c for c in components
+                                       if within is None or c in within], at)
         finally:
             # On a stop too, a timeout or a kill: the gate that runs next
             # on this tree takes what went green before it.
-            selected = [r for r in ran
+            selected = [r for r in gate.ran
                         if over is not None and " ".join(r[0]) in over.cmds]
             self._note_greens(root, tree,
-                              [r for r in ran if r not in selected],
+                              [r for r in gate.ran if r not in selected],
                               f"{role} r{n}")
             self._note_selected(ds, root, tree, selected, f"{role} r{n}")
-        seen = set(outcomes.values())
-        outcome = ("red" if "red" in seen
-                   else "green" if "green" in seen else "nothing_ran")
+        outcome = gate.outcome
         duration_s = int(time.monotonic() - t0)
-        tail = ""
-        try:
-            lines = [ln for ln in log_path.read_text().splitlines()
-                     if ln.strip()]
-            tail = lines[-1] if lines else ""
-        except OSError:
-            pass
-        extra = {**({} if self._is_primary(root) else {"repo": str(root)}),
-                 **({"reused": reused} if reused else {}),
-                 **({"older": older} if older else {}),
-                 **({"test_counts": counts} if counts else {})}
-        by = {cmd: over.cmds[cmd] for cmd, o in outcomes.items()
-              if over is not None and cmd in over.cmds
-              and o in ("green", "red")}
-        if by:
-            extra["selection"] = {"repo": str(root.resolve()),
-                                  "cmds": list(by), "by": by}
-        red = next((cmd for cmd in by if outcomes[cmd] == "red"), None)
+        tail = _last_line(log_path)
+        red = next((cmd for cmd in gate.selected
+                    if gate.outcomes[cmd] == "red"), None)
         if red is not None:
             ds["gate_red"] = {"cmd": red, "log": str(log_path),
                               "copied": list(over.copied)}
             self._save_state()
         row = self._record(None, role, n, outcome, tail, None, duration_s,
-                           extra=extra or None, started_at=started)
+                           extra=self._doc_gate_extra(gate) or None,
+                           started_at=started)
         self._keep_gate(role, row, log_path)
-        # Each command by its outcome, then the runs whose greens stood for
-        # the others: the line that shows what the gate left out.
-        by_outcome: dict[str, list[str]] = {}
-        for argv, o, _ in ran:
-            by_outcome.setdefault(o, []).append(
-                f"{argv[4]} {argv[2]}" + self._selected_said(argv, over))
-        by_run: dict[str, list[str]] = {}
-        for cmd, run in reused.items():
-            _, _, verb, _, component = cmd.split()
-            if over is not None and cmd in over.greens \
-                    and over.greens[cmd]["run"] == run:
-                run += ", a selection"
-            by_run.setdefault(run, []).append(f"{component} {verb}")
         self.log(f"{label} gate #{n} → {GATE_OUTCOME_LABELS[outcome]} "
                  f"({duration_s}s)"
                  + ("" if self._is_primary(root) else f" in {root.name}")
-                 + " — "
-                 + "; ".join(
-                     [f"{', '.join(names)} → {GATE_OUTCOME_LABELS.get(o, o)}"
-                      for o, names in by_outcome.items()]
-                     + (["not run, an earlier green standing: "
-                         + "; ".join(f"{', '.join(names)} ({run})"
-                                     for run, names in by_run.items())]
-                        if reused else [])))
+                 + " — " + self._doc_gate_ran(gate))
         return outcome != "red", log_path
+
+    def _doc_gate_cmds(self, gate: DocGateRun, components: list[str],
+                       at: dict | None) -> None:
+        """The gate's commands, verb by verb over `components`, into its log,
+        up to the first red. `at` is `_run_doc_gate`'s."""
+        root, log_path, over = gate.root, gate.log_path, gate.over
+        with open(log_path, "w") as log_file:
+            for verb, component in ((v, c) for v in SWEEP_VERBS
+                                    for c in components):
+                argv = ["kc", "project", verb, "--project", component]
+                cmd = " ".join(argv)
+                if cmd in gate.older:
+                    log_file.write(f"$ {cmd} → not run: its red is not "
+                                   f"these commits' ({gate.older[cmd]})\n")
+                    gate.outcomes[cmd] = "older"
+                    continue
+                if at is not None:
+                    log_file.flush()
+                    at.update(cmd=cmd, start=_file_size(log_path))
+                gate.outcomes[cmd] = self._doc_gate_cmd(
+                    argv, verb, component, gate.rulings, log_file, log_path,
+                    tree=gate.tree, reused=gate.reused, counts=gate.counts,
+                    **({"over": over} if over is not None else {}),
+                    **({"listed": True} if at is not None else {}),
+                    **({} if self._is_primary(root) else {"root": root}))
+                if cmd not in gate.reused:
+                    gate.ran.append((argv, gate.outcomes[cmd], str(log_path)))
+                if gate.outcomes[cmd] == "red":
+                    break
+
+    def _doc_gate_extra(self, gate: DocGateRun) -> dict:
+        """What the gate's history row has beside its outcome."""
+        by = gate.selected
+        return {**({} if self._is_primary(gate.root)
+                   else {"repo": str(gate.root)}),
+                **({"reused": gate.reused} if gate.reused else {}),
+                **({"older": gate.older} if gate.older else {}),
+                **({"test_counts": gate.counts} if gate.counts else {}),
+                **({"selection": {"repo": str(gate.root.resolve()),
+                                  "cmds": list(by), "by": by}} if by else {})}
+
+    def _doc_gate_ran(self, gate: DocGateRun) -> str:
+        """Each command by its outcome, then the runs whose greens stood for
+        the others: the words of the line that shows what the gate left
+        out."""
+        by_outcome: dict[str, list[str]] = {}
+        for argv, o, _ in gate.ran:
+            by_outcome.setdefault(o, []).append(
+                f"{argv[4]} {argv[2]}" + self._selected_said(argv, gate.over))
+        by_run: dict[str, list[str]] = {}
+        for cmd, run in gate.reused.items():
+            _, _, verb, _, component = cmd.split()
+            if gate.over is not None and cmd in gate.over.greens \
+                    and gate.over.greens[cmd]["run"] == run:
+                run += ", a selection"
+            by_run.setdefault(run, []).append(f"{component} {verb}")
+        return "; ".join(
+            [f"{', '.join(names)} → {GATE_OUTCOME_LABELS.get(o, o)}"
+             for o, names in by_outcome.items()]
+            + (["not run, an earlier green standing: "
+                + "; ".join(f"{', '.join(names)} ({run})"
+                            for run, names in by_run.items())]
+               if gate.reused else []))
 
     @staticmethod
     def _selected_said(argv: list[str], over: DocSelecting | None) -> str:

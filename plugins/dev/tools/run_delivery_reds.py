@@ -9,6 +9,7 @@ and its other parts through `self`.
 
 import subprocess
 import time
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -37,6 +38,48 @@ from gate_commands import (
 from gate_output import _test_counts, tests_named, tests_skipped
 
 
+@dataclass
+class RedBuild:
+    """A red build as `_build_rows` makes its rows: what the project's command
+    left of it, and what the runs of its tests here came to where they showed
+    none red again."""
+    root: Path
+    commit: str
+    of: str                         # its rows' `delivery`
+    log: Path
+    out_dir: Path
+    names: list[str]                # the tests the command listed as red
+    away: dict[str, str | None]     # `_held_elsewhere` of its repo
+    passed: dict | None = None      # the first run that had none of them red
+    ran: int = 0                    # the tests that such runs counted
+    whys: list[str] = field(default_factory=list)   # what the others say
+
+    def row(self, component: str | None, why: str | None = None,
+            rerun: dict | None = None) -> dict:
+        """Its red in `component`, or in none, as red_run.py routes one."""
+        return {"repo": str(self.root), "component": component, "verb": "test",
+                "outcome": "red", "green": False, "log": str(self.log),
+                "duration_s": 0, "delivery": self.of,
+                "build": {"commit": self.commit[:12],
+                          "dir": str(self.out_dir),
+                          "tests": self.names, "why": why},
+                **({"held": self.away[component]}
+                   if component in self.away else {}),
+                **({"rerun": rerun} if rerun else {})}
+
+    def unshown(self) -> str:
+        """Why the runs here do not say that its tests pass."""
+        listed = len(set(self.names))
+        return "; ".join(
+            ([f"the runs here counted {self.ran} passes for the "
+              f"{len(self.names)} it listed, which does not say that each ran"]
+             if self.ran > listed else
+             [f"{self.ran} of the {len(self.names)} it listed ran here, and "
+              "passed"]
+             if self.ran else []) + self.whys) \
+            or "no run here shows that a component has them"
+
+
 class RunDeliveryReds:
     """What `RunLoop` finds of a red of Delivery's."""
 
@@ -59,96 +102,99 @@ class RunDeliveryReds:
         which nobody can say that each had its turn. A
         component that is green and left no list ran its suite whole, as one
         that reads neither variable does, which is no reason either way."""
-        log, out_dir = Path(follow["log"]), Path(follow["dir"])
-        path = failed_tests_path(log, None)
-        names = read_failed_tests(path) or []
-        why = (f"it left no list of them in {FAILED_TESTS_ENV}" if not names
-               else f"it listed {len(names)}, over the {RERUN_TESTS_CAP} the "
-                    "driver runs alone" if len(names) > RERUN_TESTS_CAP
-               else "the repo has no kc manifest, so no `kc project test`"
-               if not (root / ".kubecoder" / "project.yaml").is_file()
-               else None)
-
-        def made(component: str | None, why: str | None = None,
-                 rerun: dict | None = None) -> dict:
-            return {"repo": str(root), "component": component, "verb": "test",
-                    "outcome": "red", "green": False, "log": str(log),
-                    "duration_s": 0, "delivery": of,
-                    "build": {"commit": commit[:12], "dir": str(out_dir),
-                              "tests": names, "why": why},
-                    **({"held": away[component]} if component in away else {}),
-                    **({"rerun": rerun} if rerun else {})}
-
-        away = self._held_elsewhere(root)
+        log = Path(follow["log"])
+        names = read_failed_tests(failed_tests_path(log, None)) or []
+        why = self._build_unrun(root, names)
+        build = RedBuild(root, commit, of, log, Path(follow["dir"]), names,
+                         self._held_elsewhere(root))
         if why:
-            return [made(None, why)]
-        rows, passed, ran, whys = [], None, 0, []
+            return [build.row(None, why)]
+        rows = []
         gates = [(r, t) for r, t in self._current_rulings()
                  if r.kind == "gate"]
         for component, component_dir in kc_environment.load_project_dirs(root).items():
-            name = f"{root.name}/{component} test"
             if self._covering(gates, root, component) is not None:
-                self.log(f"[delivery] {name}: waived by plan.md's `## Driver "
-                         "rulings`, so the build's failing tests do not run "
-                         "there")
-                whys.append(f"{component}'s tests are waived by the plan")
+                self.log(f"[delivery] {root.name}/{component} test: waived by "
+                         "plan.md's `## Driver rulings`, so the build's "
+                         "failing tests do not run there")
+                build.whys.append(f"{component}'s tests are waived by the plan")
                 continue
-            argv = component_gate_argv(component)
-            run_log = out_dir / f"{root.name}_{component}_test.log"
-            snapshot = self._results_snapshot(root, component_dir)
-            t0, began = time.monotonic(), datetime.now(UTC)
-            try:
-                outcome, _ = self._sweep_exec(
-                    argv, root, run_log, failed_tests_env(argv, run_log, path))
-            except subprocess.TimeoutExpired:
-                outcome = "timeout"
-            if outcome == "nothing_ran":
-                continue
-            if outcome == "red" and self._sweep_killed(name, began, run_log):
-                outcome = "oom_killed"
-            duration_s = int(time.monotonic() - t0)
-            reds, unread = rerun_reds(" ".join(argv), outcome, run_log, names)
-            whole = outcome == "green" and reds is None
-            self.log(f"[delivery] {name}: the build's {len(names)} failing "
-                     "test(s) alone here → "
-                     + ("green, its suite whole by the look of it: it left no "
-                        "list" if whole else unread if reds is None else
-                        f"{len(reds)} red again" if reds else "none red")
-                     + f" ({duration_s}s, {run_log})")
-            if whole:
-                continue
-            if reds is None:
-                whys.append(f"{component}'s run {unread}")
-                continue
-            if not reds:
-                ran += max(0, sum(count["tests"] for count in _test_counts(
-                    run_log, component=component, repo=root.name) or ())
-                    - tests_skipped(run_log))
-                passed = passed or {"outcome": "green", "log": str(run_log),
-                                    "duration_s": duration_s}
-                continue
-            mine = [test for test in names if test in reds]
-            listed = failed_tests_path(log, component)
-            listed.write_text("".join(f"{test}\n" for test in mine))
-            rerun = {"outcome": "red", "log": str(run_log),
-                     "duration_s": duration_s, "list": str(listed),
-                     "tests": [{"test": t, "tree": "red"} for t in mine],
-                     "artifacts": self._keep_test_artifacts(
-                         snapshot, root, component, component_dir, out_dir,
-                         red=True)}
-            self._place_sweep_red(argv, root, component, out_dir, rerun)
-            rows.append(made(component, rerun=rerun))
+            row = self._build_in(build, component, component_dir)
+            if row is not None:
+                rows.append(row)
         if rows:
             return rows
-        if passed and ran == len(set(names)):
-            return [made(None, rerun=passed)]
-        return [made(None, "; ".join(
-            ([f"the runs here counted {ran} passes for the {len(names)} it "
-              "listed, which does not say that each ran"]
-             if ran > len(set(names)) else
-             [f"{ran} of the {len(names)} it listed ran here, and passed"]
-             if ran else []) + whys)
-            or "no run here shows that a component has them")]
+        if build.passed and build.ran == len(set(names)):
+            return [build.row(None, rerun=build.passed)]
+        return [build.row(None, build.unshown())]
+
+    @staticmethod
+    def _build_unrun(root: Path, names: list[str]) -> str | None:
+        """Why the failing tests of a red build of `root`, `names`, are not run
+        here, None where they are."""
+        if not names:
+            return f"it left no list of them in {FAILED_TESTS_ENV}"
+        if len(names) > RERUN_TESTS_CAP:
+            return (f"it listed {len(names)}, over the {RERUN_TESTS_CAP} the "
+                    "driver runs alone")
+        if not (root / ".kubecoder" / "project.yaml").is_file():
+            return "the repo has no kc manifest, so no `kc project test`"
+        return None
+
+    def _build_in(self, build: RedBuild, component: str,
+                  component_dir: Path) -> dict | None:
+        """The build's failing tests, run alone in `component` here: its row
+        where one is red again. None where none is, and what the run says then
+        is on `build`."""
+        root, names = build.root, build.names
+        name = f"{root.name}/{component} test"
+        argv = component_gate_argv(component)
+        run_log = build.out_dir / f"{root.name}_{component}_test.log"
+        snapshot = self._results_snapshot(root, component_dir)
+        t0, began = time.monotonic(), datetime.now(UTC)
+        try:
+            outcome, _ = self._sweep_exec(
+                argv, root, run_log, failed_tests_env(
+                    argv, run_log, failed_tests_path(build.log, None)))
+        except subprocess.TimeoutExpired:
+            outcome = "timeout"
+        if outcome == "nothing_ran":
+            return None
+        if outcome == "red" and self._sweep_killed(name, began, run_log):
+            outcome = "oom_killed"
+        duration_s = int(time.monotonic() - t0)
+        reds, unread = rerun_reds(" ".join(argv), outcome, run_log, names)
+        whole = outcome == "green" and reds is None
+        self.log(f"[delivery] {name}: the build's {len(names)} failing "
+                 "test(s) alone here → "
+                 + ("green, its suite whole by the look of it: it left no "
+                    "list" if whole else unread if reds is None else
+                    f"{len(reds)} red again" if reds else "none red")
+                 + f" ({duration_s}s, {run_log})")
+        if whole:
+            return None
+        if reds is None:
+            build.whys.append(f"{component}'s run {unread}")
+            return None
+        if not reds:
+            build.ran += max(0, sum(count["tests"] for count in _test_counts(
+                run_log, component=component, repo=root.name) or ())
+                - tests_skipped(run_log))
+            build.passed = build.passed or {
+                "outcome": "green", "log": str(run_log),
+                "duration_s": duration_s}
+            return None
+        mine = [test for test in names if test in reds]
+        listed = failed_tests_path(build.log, component)
+        listed.write_text("".join(f"{test}\n" for test in mine))
+        rerun = {"outcome": "red", "log": str(run_log),
+                 "duration_s": duration_s, "list": str(listed),
+                 "tests": [{"test": t, "tree": "red"} for t in mine],
+                 "artifacts": self._keep_test_artifacts(
+                     snapshot, root, component, component_dir, build.out_dir,
+                     red=True)}
+        self._place_sweep_red(argv, root, component, build.out_dir, rerun)
+        return build.row(component, rerun=rerun)
 
     def _green_on_commit(self, root: Path, cmd: str, log: Path) -> bool:
         """Whether a red of Delivery's gate in a shared repo is of another

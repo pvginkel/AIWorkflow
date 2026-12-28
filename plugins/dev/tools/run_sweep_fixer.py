@@ -124,26 +124,8 @@ class RunSweepFixer:
         red = self._selection_red(n, row) if full else None
         tests = read_failed_tests(
             failed_tests_path(Path(row["log"]), row["component"]))
-        ruled = None
-        if rec is None:
-            if self._reattach_round("test-fixer", None) is not None:
-                # another red's: its session knows nothing of this one
-                self._drop_reattach()
-            r = self.state["test_fixer_rounds"] = \
-                self.state.get("test_fixer_rounds", 0) + 1
-            rec = self._base_dispatch(
-                "test-fixer", r, sweep=n, repo=row["repo"],
-                component=row["component"], tests=tests,
-                head_before=self.git("rev-parse", "HEAD", root=root),
-                **({} if full else {"delivery": row["delivery"]}))
-        else:
-            r = rec["round"]
-            ruled = self._ruled_fixer(r)
-            if ruled is None and not self._to_finish("test-fixer"):
-                # No session of the round got to work: a commit that stands
-                # there by now is no part of what an `issues` takes back.
-                rec["head_before"] = self.git("rev-parse", "HEAD", root=root)
-        verdict_path = self._sweep_fixer_verdict(r)
+        rec, ruled = self._open_sweep_fixer(n, row, rec, tests)
+        r = rec["round"]
         base = (self.state.get("bases") or {}).get(row["repo"])
         base = self._line(root, base) if base else self._current_branch(root)
         if full:
@@ -156,50 +138,12 @@ class RunSweepFixer:
         else:
             self.log(f"[test-fixer] {name}: {rerun_mark(row) or 'red'} — the "
                      f"test-fixer takes it (r{r})")
-            try:
-                verdict, session = self._spawn(
-                    "test-fixer",
-                    self._sweep_fixer_prompt(row, base, red, tests,
-                                             r, verdict_path),
-                    root, verdict_path, None, r, agent="test-fixer",
-                    display="test-fixer")
-            except Bailout as bail:
-                if bail.reason != "timeout":
-                    raise
-                stopped = bail
-                verdict, session = {"outcome": "issues",
-                                    "summary": f"no verdict: {bail.details}"
-                                    }, None
-        # Its part of the tree is over with this, on record before anything
-        # else runs: a stop behind it takes back nothing that came there since.
-        settled, moved = rec.get("settled"), False
-        if settled is None:
-            fixer = self._check_fixer(None, root, base, rec["head_before"],
-                                      verdict, session, verdict_path)
-            if fixer["as"] == "blocked":
-                rec["settled"] = {**fixer, "tree": self._tree_now(root)}
-                self._save_state()
-        else:
-            fixer = {key: settled[key] for key in settled if key != "tree"}
-            moved = self._tree_now(root) != settled["tree"]
-        if fixer["as"] == "blocked" and (row.get("passed") or (not moved and (
-                red_run.passed_again(row) or (passes and passes())))):
-            fixer["as"], moved = "issues", False    # asked, or answered by then
-        # the file has the last word: the commit nudge may have added to it
-        given = _read_json(verdict_path)
-        if not _verdict_valid("test-fixer", given):
-            given = verdict
-        if stopped is not None or given.get("_protocol_failure"):
-            given = {}
-        rec.update(fixer, target=given.get("target"),
-                   placed=red_run.placement(given.get("placed")))
-        if fixer["as"] == "clean":
-            # before the round is on record as over: a kill in between has it
-            # taken up here again
-            owed.fixed(self, given.get("commits"), root, rec["head_before"])
-            self._record_commits(rec, given)
-        else:
-            rec["commits"] = []
+            verdict, session, stopped = self._spawn_sweep_fixer(
+                row, base, red, tests, r)
+        fixer, moved = self._settle_sweep_fixer(row, rec, base, verdict,
+                                                session, passes)
+        self._keep_sweep_fixer(rec, root, fixer,
+                               verdict if stopped is None else None)
         if red:
             red["fixer"] = fixer["as"]
         self._mark_fixer_row(None, r, fixer)
@@ -226,6 +170,98 @@ class RunSweepFixer:
         if full:
             self._progress_done()
         return rec
+
+    def _open_sweep_fixer(self, n: int | str, row: dict, rec: dict | None,
+                          tests: list[str] | None
+                          ) -> tuple[dict, tuple[dict, str | None] | None]:
+        """The record of the round on `row`, whose run listed `tests` as red,
+        and the verdict and session of a round that is over already
+        (`_ruled_fixer`): a new record, or `rec`, the one a stop left open."""
+        root = Path(row["repo"])
+        if rec is None:
+            if self._reattach_round("test-fixer", None) is not None:
+                # another red's: its session knows nothing of this one
+                self._drop_reattach()
+            r = self.state["test_fixer_rounds"] = \
+                self.state.get("test_fixer_rounds", 0) + 1
+            return self._base_dispatch(
+                "test-fixer", r, sweep=n, repo=row["repo"],
+                component=row["component"], tests=tests,
+                head_before=self.git("rev-parse", "HEAD", root=root),
+                **({} if isinstance(n, int)
+                   else {"delivery": row["delivery"]})), None
+        ruled = self._ruled_fixer(rec["round"])
+        if ruled is None and not self._to_finish("test-fixer"):
+            # No session of the round got to work: a commit that stands
+            # there by now is no part of what an `issues` takes back.
+            rec["head_before"] = self.git("rev-parse", "HEAD", root=root)
+        return rec, ruled
+
+    def _spawn_sweep_fixer(self, row: dict, base: str, red: dict | None,
+                           tests: list[str] | None, r: int
+                           ) -> tuple[dict, str | None, Bailout | None]:
+        """Round `r`'s session: its verdict, the session, and the stop where it
+        timed out, which is raised once the round is on record."""
+        verdict_path = self._sweep_fixer_verdict(r)
+        try:
+            return (*self._spawn(
+                "test-fixer",
+                self._sweep_fixer_prompt(row, base, red, tests,
+                                         r, verdict_path),
+                Path(row["repo"]), verdict_path, None, r, agent="test-fixer",
+                display="test-fixer"), None)
+        except Bailout as bail:
+            if bail.reason != "timeout":
+                raise
+            return {"outcome": "issues",
+                    "summary": f"no verdict: {bail.details}"}, None, bail
+
+    def _settle_sweep_fixer(self, row: dict, rec: dict, base: str,
+                            verdict: dict, session: str | None,
+                            passes: Callable[[], bool] | None
+                            ) -> tuple[dict, bool]:
+        """What the round comes to: `_check_fixer`'s answer, `issues` where it
+        is `blocked` and the red passed again; and whether the tree is another
+        by now, which only a round that a stop left `settled` can find."""
+        root = Path(row["repo"])
+        # Its part of the tree is over with this, on record before anything
+        # else runs: a stop behind it takes back nothing that came there since.
+        settled, moved = rec.get("settled"), False
+        if settled is None:
+            fixer = self._check_fixer(None, root, base, rec["head_before"],
+                                      verdict, session,
+                                      self._sweep_fixer_verdict(rec["round"]))
+            if fixer["as"] == "blocked":
+                rec["settled"] = {**fixer, "tree": self._tree_now(root)}
+                self._save_state()
+        else:
+            fixer = {key: settled[key] for key in settled if key != "tree"}
+            moved = self._tree_now(root) != settled["tree"]
+        if fixer["as"] == "blocked" and (row.get("passed") or (not moved and (
+                red_run.passed_again(row) or (passes and passes())))):
+            fixer["as"], moved = "issues", False    # asked, or answered by then
+        return fixer, moved
+
+    def _keep_sweep_fixer(self, rec: dict, root: Path, fixer: dict,
+                          verdict: dict | None) -> None:
+        """What the round came to, on its record: `fixer`, where its `verdict`
+        put the red and its fix, and the commits it reported. A round that a
+        timeout ended has no verdict to go by, None here."""
+        # the file has the last word: the commit nudge may have added to it
+        given = _read_json(self._sweep_fixer_verdict(rec["round"]))
+        if not _verdict_valid("test-fixer", given):
+            given = verdict
+        if verdict is None or given.get("_protocol_failure"):
+            given = {}
+        rec.update(fixer, target=given.get("target"),
+                   placed=red_run.placement(given.get("placed")))
+        if fixer["as"] == "clean":
+            # before the round is on record as over: a kill in between has it
+            # taken up here again
+            owed.fixed(self, given.get("commits"), root, rec["head_before"])
+            self._record_commits(rec, given)
+        else:
+            rec["commits"] = []
 
     def _sweep_fixer_verdict(self, r: int) -> Path:
         """Where the test-fixer's round `r` on a sweep row writes its

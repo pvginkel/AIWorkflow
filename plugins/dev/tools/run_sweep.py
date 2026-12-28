@@ -9,6 +9,7 @@ and its other parts through `self`.
 
 import time
 from collections.abc import Collection, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import kc_environment
@@ -27,6 +28,33 @@ from gate_commands import (
     sweep_row_outcome,
 )
 from plan_rulings import Ruling
+
+
+@dataclass
+class SweepRun:
+    """One full test run (`_run_gate_sweep`): what it goes by, and what it
+    holds, repo by repo in the order they ran."""
+    n: int
+    heads: dict[str, str]           # where every repo stood as it was made
+    out_dir: Path
+    gates: list                     # the gate rulings
+    prev: dict                      # the record before it, empty for none
+    results: list[dict] = field(default_factory=list)
+    commits: dict[str, str] = field(default_factory=dict)
+    trees: dict[str, str] = field(default_factory=dict)
+    # the run that a repo's rows are of, where they are kept from another
+    since: dict[str, int] = field(default_factory=dict)
+    # the repos that hold the files of a component that ran in this one
+    fresh: set[str | None] = field(default_factory=set)
+
+    def stands(self, key: str) -> None:
+        """The repo `key` as the record before this one has it."""
+        self.commits[key] = self.prev["commits"][key]
+        resolved = str(Path(key).resolve())
+        if tree := (self.prev.get("trees") or {}).get(resolved):
+            self.trees[resolved] = tree
+        self.since[resolved] = (self.prev.get("since") or {}).get(
+            resolved, self.prev["run"])
 
 
 class RunSweep:
@@ -119,103 +147,30 @@ class RunSweep:
         self.announce(f"full test run r{n} (lint+build+test, "
                       f"{len(targets)} repo(s))")
         t0 = time.monotonic()
-        results = []
-        trees: dict[str, str] = {}
-        fresh: set[str | None] = set()
         gates = [(r, t) for r, t in self._current_rulings()
                  if r.kind == "gate"]
-        prev = self.state.get("gate_sweep") or {}
-        since: dict[str, int] = {}
-        commits: dict[str, str] = {}
-
-        def stands(key: str) -> None:
-            """The repo `key` as the record before this one has it."""
-            commits[key] = prev["commits"][key]
-            resolved = str(Path(key).resolve())
-            if tree := (prev.get("trees") or {}).get(resolved):
-                trees[resolved] = tree
-            since[resolved] = (prev.get("since") or {}).get(
-                resolved, prev["run"])
-
+        sweep = SweepRun(n, heads, out_dir, gates,
+                         self.state.get("gate_sweep") or {})
         for root, within in self._run_in(targets, only):
-            key = str(root)
-            away = self._held_elsewhere(root)
-            if within is None:
-                commits[key] = heads[key]
-            else:
-                if key not in (prev.get("commits") or {}):
-                    continue    # its first gate is Delivery's
-                results += [row for row in prev["results"]
-                            if row["repo"] == key
-                            and row["component"] not in within]
-                stands(key)
-                if not within:
-                    continue
-            # Read every root's manifest here, the invoking repo included:
-            # a phase may have registered a component since the run started,
-            # and a sweep that skipped it would leave it untested (#746).
-            components = kc_environment.load_project_dirs(root)
-            # A command a green of this run stands for is not run again
-            # (AIWF-142): in the sweep after a red's fix, above all.
-            tree = self._tree_now(root)
-            if tree and within is None:
-                trees[str(Path(root).resolve())] = tree
-            ran: list[tuple[list[str], str, str]] = []
-            for component, component_dir in components.items():
-                if within is not None and component not in within:
-                    continue
-                for verb in SWEEP_VERBS:
-                    ruling = (self._covering(gates, root, component)
-                              if verb == "test" else None)
-                    argv = ["kc", "project", verb, "--project", component]
-                    found = (self._earlier_green(root, argv, tree)
-                             if ruling is None else None)
-                    if ruling is not None:
-                        row = self._waived_row(root, component, ruling)
-                    elif found is not None:
-                        row = self._reused_sweep_row(root, component, verb,
-                                                     found)
-                    else:
-                        row = self._run_sweep_cmd(root, component, verb,
-                                                  out_dir, component_dir)
-                        ran.append((argv, sweep_row_outcome(row),
-                                    row.get("log")))
-                    if component in away:
-                        row["held"] = away[component]
-                        fresh.add(away[component])
-                    results.append(row)
-            self._note_greens(root, tree, ran, f"sweep r{n}")
-        # A repo that is swept through another's component alone has the
-        # commit those rows ran on, now or in the run they are kept from.
-        for repo in dict.fromkeys(row["held"] for row in results
-                                  if row.get("held")):
-            if repo in fresh:
-                commits.setdefault(repo, heads[repo])
-            elif repo not in commits and repo in (prev.get("commits") or {}):
-                stands(repo)
+            self._sweep_repo(sweep, root, within)
+        self._sweep_held_commits(sweep)
         duration_s = int(time.monotonic() - t0)
         # Red only on a red row: a row that ran nothing is not a failure,
         # and a sweep in which nothing ran at all proved nothing — it is not
         # green either.
-        outcomes = [sweep_row_outcome(r) for r in results]
+        outcomes = [sweep_row_outcome(r) for r in sweep.results]
         outcome = ("red" if "red" in outcomes
                    else "green" if "green" in outcomes else "nothing_ran")
-        # Green here, what the wrap-up's gate met red had no work of the
-        # slice's behind it; red here, the row's own road says whose it is.
-        for red in (self.state.get("gate_sweep") or {}).get("red_since") or ():
-            key = (red["repo"], *gate_cmd_key(red["cmd"].split()))
-            for row, o in zip(results, outcomes, strict=True):
-                if (row["repo"], row["component"], row["verb"]) == key \
-                        and o == "green":
-                    self._report_base_red(red, after=(n, row.get("reused")))
+        self._report_reds_gone(sweep, outcomes)
         self.state["gate_sweep"] = {
-            "run": n, "commits": commits, "outcome": outcome,
+            "run": n, "commits": sweep.commits, "outcome": outcome,
             "green": outcome == "green", "ran_at": loop_basics._now_iso(),
-            "trees": trees, "results": results,
-            **({"since": since, "heads": heads} if only is not None else {}),
+            "trees": sweep.trees, "results": sweep.results,
+            **({"since": sweep.since, "heads": heads}
+               if only is not None else {}),
         }
-        for row in results:
-            if str(Path(row["repo"]).resolve()) not in since:
+        for row in sweep.results:
+            if str(Path(row["repo"]).resolve()) not in sweep.since:
                 self._note_selection_red(n, row)
         for row in self.state.get("test_origin") or ():
             if row.get("sweep", 0) is None \
@@ -223,23 +178,106 @@ class RunSweep:
                 row["sweep"] = n
         self._run_records().write(f"sweeps/r{n}.json",
                                   self.state["gate_sweep"])
+        self._close_sweep(sweep, outcomes, outcome, duration_s, started)
+        return self.state["gate_sweep"]
+
+    def _sweep_repo(self, sweep: SweepRun, root: Path,
+                    within: set[str] | None) -> None:
+        """One repo's part of the full test run (`_run_in`): the rows of each
+        of its components, or of those in `within`, its other rows then as the
+        record before this one has them."""
+        key = str(root)
+        away = self._held_elsewhere(root)
+        if within is None:
+            sweep.commits[key] = sweep.heads[key]
+        else:
+            if key not in (sweep.prev.get("commits") or {}):
+                return      # its first gate is Delivery's
+            sweep.results += [row for row in sweep.prev["results"]
+                              if row["repo"] == key
+                              and row["component"] not in within]
+            sweep.stands(key)
+            if not within:
+                return
+        # Read every root's manifest here, the invoking repo included:
+        # a phase may have registered a component since the run started,
+        # and a sweep that skipped it would leave it untested (#746).
+        components = kc_environment.load_project_dirs(root)
+        # A command a green of this run stands for is not run again
+        # (AIWF-142): in the sweep after a red's fix, above all.
+        tree = self._tree_now(root)
+        if tree and within is None:
+            sweep.trees[str(Path(root).resolve())] = tree
+        ran: list[tuple[list[str], str, str]] = []
+        for component, component_dir in components.items():
+            if within is not None and component not in within:
+                continue
+            for verb in SWEEP_VERBS:
+                row = self._sweep_row(sweep, root, component, component_dir,
+                                      verb, tree, ran)
+                if component in away:
+                    row["held"] = away[component]
+                    sweep.fresh.add(away[component])
+                sweep.results.append(row)
+        self._note_greens(root, tree, ran, f"sweep r{sweep.n}")
+
+    def _sweep_row(self, sweep: SweepRun, root: Path, component: str,
+                   component_dir: Path, verb: str, tree: str | None,
+                   ran: list[tuple[list[str], str, str]]) -> dict:
+        """The row of one command, `verb` for `component`: waived by a gate
+        ruling, taken from an earlier green on `tree`, or run, and then in
+        `ran` too, for `_note_greens`."""
+        ruling = (self._covering(sweep.gates, root, component)
+                  if verb == "test" else None)
+        if ruling is not None:
+            return self._waived_row(root, component, ruling)
+        argv = ["kc", "project", verb, "--project", component]
+        found = self._earlier_green(root, argv, tree)
+        if found is not None:
+            return self._reused_sweep_row(root, component, verb, found)
+        row = self._run_sweep_cmd(root, component, verb, sweep.out_dir,
+                                  component_dir)
+        ran.append((argv, sweep_row_outcome(row), row.get("log")))
+        return row
+
+    @staticmethod
+    def _sweep_held_commits(sweep: SweepRun) -> None:
+        """The commit of each repo that is swept through another's component
+        alone: the one those rows ran on, now or in the run they are kept
+        from."""
+        for repo in dict.fromkeys(row["held"] for row in sweep.results
+                                  if row.get("held")):
+            if repo in sweep.fresh:
+                sweep.commits.setdefault(repo, sweep.heads[repo])
+            elif repo not in sweep.commits \
+                    and repo in (sweep.prev.get("commits") or {}):
+                sweep.stands(repo)
+
+    def _report_reds_gone(self, sweep: SweepRun, outcomes: list[str]) -> None:
+        """The close-out's word on each red that the wrap-up's gate met and
+        this run has green. Green here, it had no work of the slice's behind
+        it; red here, the row's own road says whose it is."""
+        for red in (self.state.get("gate_sweep") or {}).get("red_since") or ():
+            key = (red["repo"], *gate_cmd_key(red["cmd"].split()))
+            for row, o in zip(sweep.results, outcomes, strict=True):
+                if (row["repo"], row["component"], row["verb"]) == key \
+                        and o == "green":
+                    self._report_base_red(red,
+                                          after=(sweep.n, row.get("reused")))
+
+    def _close_sweep(self, sweep: SweepRun, outcomes: list[str], outcome: str,
+                     duration_s: int, started: str) -> None:
+        """The run's history row, its debrief, its step's end and its
+        announcement."""
+        n = sweep.n
         reds = [self._red_name(r)
-                for r, o in zip(results, outcomes, strict=True) if o == "red"]
-        empty = outcomes.count("nothing_ran")
-        waived = outcomes.count("waived")
-        unrunnable = outcomes.count("unrunnable")
-        summary = "; ".join(reds) or (
-            f"{len(results)} command(s)"
-            + (f", {empty} of them ran nothing" if empty else ""))
-        if waived:
-            summary += f" ({waived} waived by ruling)"
-        if unrunnable:
-            summary += f" ({unrunnable} unrunnable — tool missing)"
+                for r, o in zip(sweep.results, outcomes, strict=True)
+                if o == "red"]
         reused = {f"{Path(r['repo']).name}/{r['component']} {r['verb']}":
-                  r["reused"] for r in results if r.get("reused")}
-        if reused:
-            summary += f" ({len(reused)} reused from an earlier run)"
-        self._record(None, "sweep", n, outcome, summary, None, duration_s,
+                  r["reused"] for r in sweep.results if r.get("reused")}
+        self._record(None, "sweep", n, outcome,
+                     self._sweep_summary(reds, outcomes, len(reused)),
+                     None, duration_s,
                      extra={"reused": reused} if reused else None,
                      started_at=started)
         self._debrief("sweep", None, n, duration_s,
@@ -249,7 +287,25 @@ class RunSweep:
                       + ("RED (" + ", ".join(reds) + ")" if reds
                          else GATE_OUTCOME_LABELS[outcome].lower())
                       + f" ({duration_s}s)")
-        return self.state["gate_sweep"]
+
+    @staticmethod
+    def _sweep_summary(reds: list[str], outcomes: list[str],
+                       reused: int) -> str:
+        """The summary on the run's history row: its reds, or how many
+        commands it holds, and how many of them did not run here."""
+        empty = outcomes.count("nothing_ran")
+        waived = outcomes.count("waived")
+        unrunnable = outcomes.count("unrunnable")
+        summary = "; ".join(reds) or (
+            f"{len(outcomes)} command(s)"
+            + (f", {empty} of them ran nothing" if empty else ""))
+        if waived:
+            summary += f" ({waived} waived by ruling)"
+        if unrunnable:
+            summary += f" ({unrunnable} unrunnable — tool missing)"
+        if reused:
+            summary += f" ({reused} reused from an earlier run)"
+        return summary
 
     def _note_selection_red(self, n: int, row: dict) -> None:
         """A red `test` row of sweep `n`, in a repo whose phase gates select

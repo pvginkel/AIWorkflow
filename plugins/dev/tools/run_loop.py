@@ -257,7 +257,7 @@ class RunLoop(RunState, RunRepos, RunOrigin, RunRulings, RunPlan, RunTargets, Ru
         # The repos kc marks shared (`_shared_dirs`): None until first asked.
         self._shared: set[Path] | None = None
         self._slice_lock = SliceLock(self.slice_dir / "run.lock")
-        # Called once the run is past its refusals (`_run`) — the detached
+        # Called once the run is past its refusals (`_start_run`) — the detached
         # driver's word to the parent that it has started.
         self.on_start = None
         # Set once state.json is this run's: from then on every exit goes on
@@ -562,28 +562,11 @@ def _dry_run_split(loop: RunLoop, errors: list[str]) -> None:
         print(f"{line}\n{where}")
 
 
-def cmd_dry_run(loop: RunLoop) -> None:
-    """Parse the plan and resolve every target — no sessions, no branches,
-    no push. Exit 0 when the plan is drivable, 2 with the problems
-    otherwise. A plan with no phases lists the phases Refactoring will
-    append instead (`_dry_run_split`)."""
-    loop.dry_run = True
-    if not loop.plan_path.is_file():
-        print(f"Error: {loop.plan_path} does not exist.", file=sys.stderr)
-        sys.exit(2)
-    # A dry run keeps no log of its own: what resolution logs (a sibling kc
-    # could not list) is a warning here, and never lands in log.txt; one
-    # worded as a warning already keeps its one prefix.
-    loop.log = lambda msg: print(f"warning: {msg.removeprefix('warning: ')}",
-                                 file=sys.stderr)
-    _dry_run_code_repo(loop)
-    phases, errors = parse_plan(loop.plan_path.read_text())
-    try:
-        loop.project_dirs = kc_environment.load_project_dirs(loop.repo_root)
-    except Bailout as e:
-        print(f"warning: {e.details} — component targets unvalidated",
-              file=sys.stderr)
-    print(f"slice {loop.slice_name}: {len(phases)} phase(s)")
+def _dry_run_phases(loop: RunLoop, phases: list[Phase],
+                    errors: list[str]) -> list[Path]:
+    """Each phase of the plan on a line, a pending one with its target as
+    resolved under it, and what is wrong with one in `errors`. The repos that
+    the pending ones target."""
     # Each pending phase's resolved repo root, filled in document order — so
     # every pending phase at or before the one being printed is in it when
     # `manifest_claimer` looks, and nothing resolves (or clones) twice.
@@ -601,24 +584,7 @@ def cmd_dry_run(loop: RunLoop) -> None:
             print(f"{line}\n        target=INVALID")
             continue
         try:
-            target = loop._resolve_target(phase.target or "")
-            roots[phase.target or ""] = target.git_root
-            claimer = None
-            if target.gate_argv is None and is_repo_path(target.name):
-                claimer = manifest_claimer(phases, index, roots.get)
-            where, on_spec = _dry_run_target(loop, target, claimer)
-            print(f"{line}\n{where}")
-            problem = loop._github_gate_problem(
-                target, claimed=claimer is not None)
-            if problem:
-                errors.append(f"phase P{phase.id}: {problem}")
-            # The dry run's alone: the merge takes such a change back out
-            # (`_revert_slice_tree`), so a run need not refuse the phase.
-            paths = (slice_tree_paths(phase, loop.spec_root.name) if on_spec
-                     else [])
-            if paths:
-                errors.append(f"phase P{phase.id}: "
-                              + slice_tree_problem(paths))
+            _dry_run_phase(loop, phases, index, line, roots, errors)
         except ValueError as e:
             # A name the plan says a phase still has to create is not a bad
             # Target — the dry run reads the plan before anything has run, so
@@ -633,10 +599,33 @@ def cmd_dry_run(loop: RunLoop) -> None:
                 continue
             errors.append(f"phase P{phase.id}: {false_claim or e}")
             print(f"{line}\n        target=INVALID")
-    # A plan that does not parse is no plan of Refactoring's: its
-    # problems are the dry run's verdict.
-    if not phases and not errors:
-        _dry_run_split(loop, errors)
+    return [root for root in roots.values() if root is not None]
+
+
+def _dry_run_phase(loop: RunLoop, phases: list[Phase], index: int, line: str,
+                   roots: dict[str, Path | None], errors: list[str]) -> None:
+    """The pending phase at `index`, printed as `line` with its target, whose
+    repo goes in `roots`. A ValueError where the target resolves to none."""
+    phase = phases[index]
+    target = loop._resolve_target(phase.target or "")
+    roots[phase.target or ""] = target.git_root
+    claimer = None
+    if target.gate_argv is None and is_repo_path(target.name):
+        claimer = manifest_claimer(phases, index, roots.get)
+    where, on_spec = _dry_run_target(loop, target, claimer)
+    print(f"{line}\n{where}")
+    problem = loop._github_gate_problem(target, claimed=claimer is not None)
+    if problem:
+        errors.append(f"phase P{phase.id}: {problem}")
+    # The dry run's alone: the merge takes such a change back out
+    # (`_revert_slice_tree`), so a run need not refuse the phase.
+    paths = slice_tree_paths(phase, loop.spec_root.name) if on_spec else []
+    if paths:
+        errors.append(f"phase P{phase.id}: {slice_tree_problem(paths)}")
+
+
+def _dry_run_holds(loop: RunLoop, errors: list[str]) -> None:
+    """The repos the plan holds back from the push."""
     holds, hold_errors = parse_push_holds(loop.plan_path.read_text())
     errors.extend(hold_errors)
     for target, why in holds:
@@ -646,6 +635,12 @@ def cmd_dry_run(loop: RunLoop) -> None:
         except ValueError as e:
             errors.append(f"push hold `{target}`: {e}")
             print(f"  hold  {target}  INVALID")
+
+
+def _dry_run_pushes(loop: RunLoop, targeted: list[Path],
+                    errors: list[str]) -> None:
+    """The plan's push order, and which of the repos its phases target go out
+    with no check read."""
     text = loop.plan_path.read_text()
     order = delivery_order.read_order(loop, text)
     for n, root in enumerate(order.roots, 1):
@@ -653,12 +648,16 @@ def cmd_dry_run(loop: RunLoop) -> None:
     if order.by_hand:
         print(f"  delivered by hand, by the acceptance session: "
               f"{order.by_hand}")
-    targeted = [root for root in roots.values() if root is not None]
     # Said, and no plan problem: what checks a repo is the project's to name.
     for root, why in delivery_checks.unread(loop, targeted).items():
         print(f"  unchecked  root={root}  {why}: its push goes out with no "
               "check read")
     errors.extend(delivery_order.order_problems(loop, text, targeted))
+
+
+def _dry_run_prerun(loop: RunLoop) -> None:
+    """The open actions of the close-out report that are owed before the
+    run."""
     # Reported, not a plan problem: a born-planned slice has no report, and
     # the dry run's verdict is on the plan alone.
     for action in prerun_actions(loop.slice_dir):
@@ -667,6 +666,10 @@ def cmd_dry_run(loop: RunLoop) -> None:
         check = f" (check: {action['check']})" if action["check"] else ""
         print(f"  pre-run  {action['id']}  open — a real run evaluates it "
               f"before it starts{check}: {action['headline']}")
+
+
+def _dry_run_rulings(loop: RunLoop, errors: list[str]) -> None:
+    """The plan's driver rulings, each as a run takes it."""
     rulings, ruling_errors = parse_rulings(loop.plan_path.read_text())
     errors.extend(ruling_errors)
     for ruling in rulings:
@@ -690,6 +693,39 @@ def cmd_dry_run(loop: RunLoop) -> None:
         except ValueError as e:
             errors.append(f"driver ruling `{ruling.key}`: {e}")
             print(f"  ruling  {ruling.key}  INVALID: {e}")
+
+
+def cmd_dry_run(loop: RunLoop) -> None:
+    """Parse the plan and resolve every target — no sessions, no branches,
+    no push. Exit 0 when the plan is drivable, 2 with the problems
+    otherwise. A plan with no phases lists the phases Refactoring will
+    append instead (`_dry_run_split`)."""
+    loop.dry_run = True
+    if not loop.plan_path.is_file():
+        print(f"Error: {loop.plan_path} does not exist.", file=sys.stderr)
+        sys.exit(2)
+    # A dry run keeps no log of its own: what resolution logs (a sibling kc
+    # could not list) is a warning here, and never lands in log.txt; one
+    # worded as a warning already keeps its one prefix.
+    loop.log = lambda msg: print(f"warning: {msg.removeprefix('warning: ')}",
+                                 file=sys.stderr)
+    _dry_run_code_repo(loop)
+    phases, errors = parse_plan(loop.plan_path.read_text())
+    try:
+        loop.project_dirs = kc_environment.load_project_dirs(loop.repo_root)
+    except Bailout as e:
+        print(f"warning: {e.details} — component targets unvalidated",
+              file=sys.stderr)
+    print(f"slice {loop.slice_name}: {len(phases)} phase(s)")
+    targeted = _dry_run_phases(loop, phases, errors)
+    # A plan that does not parse is no plan of Refactoring's: its
+    # problems are the dry run's verdict.
+    if not phases and not errors:
+        _dry_run_split(loop, errors)
+    _dry_run_holds(loop, errors)
+    _dry_run_pushes(loop, targeted, errors)
+    _dry_run_prerun(loop)
+    _dry_run_rulings(loop, errors)
     for missing in (loop._missing_tools(), loop._missing_services()):
         if missing:
             errors.append(missing.replace("\n", "\n    "))
