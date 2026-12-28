@@ -13,7 +13,7 @@ schema):
 |--------------------------------------------------------------------------|:------:|:----:|:---:|
 | kc on PATH                                                               |   x    |  x   |  x  |
 | Control plane healthy (kc status)                                        |        |  x   |  x  |
-| Manifest valid (kc project list >=1 component)                           |        |  x   |  x  |
+| Manifest valid (kc project list >=1 component, no app called `github`)   |        |  x   |  x  |
 | `.aiworkflowrc` present and valid                                        |   x    |  x   |  x  |
 | `spec_repo` set, directory exists                                        |   x    |  x   |  x  |
 | Retired spec-tree guard removed (spec repo)                              |   x    |  x   |  x  |

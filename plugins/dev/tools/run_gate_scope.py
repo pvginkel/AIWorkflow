@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""What a gate takes in: the components that the phase's diff touches, or all of them under
-a root with no tests; the changed paths and the named tests of a gate that runs a selection;
-the lints that a ruling accepts; and whether it owes the spec check or the migration check.
+"""What a gate takes in: the components that the phase's diff touches, and those a root with
+no tests or no lint hands them to; the changed paths and the named tests of a gate that runs a
+selection; the lints that a ruling accepts; and whether it owes the spec check or the migration
+check.
 
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
@@ -21,22 +22,33 @@ from gate_commands import (
 )
 from loop_git import glob_pathspecs
 from plan_rulings import Ruling
+from repo_apps import ROOT_APP, RepoApps
 
 
 class RunGateScope:
     """What `RunLoop`'s gates cover."""
 
-    def _other_components(self, phase_id: str,
-                          target: ResolvedTarget) -> list[str]:
-        """The components whose tests are the gate of a `Target: root` that
-        declares none: every other one kc lists in the phase's tree, in
-        manifest order. Empty where root is the only one: the repo defines
-        no tests."""
-        others = [name for name in kc_environment.load_project_dirs(target.gate_cwd)
+    @staticmethod
+    def _apps_of(target: ResolvedTarget) -> RepoApps:
+        """The apps of the repo that lists a component Target, by kc's list in
+        the tree its gate runs on."""
+        return RepoApps(kc_environment.load_project_dirs(target.gate_cwd),
+                        target.work_root)
+
+    def _handed_on(self, phase_id: str, target: ResolvedTarget,
+                   what: str) -> list[str]:
+        """The components that a `Target: root` which declares no `what`,
+        "tests" or "lint", hands them to: the root app's others, in manifest
+        order, which in a repo of one app are all that kc lists beside root.
+        Empty where root is the only one."""
+        apps = self._apps_of(target)
+        others = [name for name in apps.parts.get(ROOT_APP, ())
                   if name != target.name]
         if others:
-            self.log(f"[P{phase_id}] root declares no tests, so the gate runs "
-                     "every component's, each a command of its own: "
+            whose = ("those of the root app's other components"
+                     if apps.several else "every component's")
+            self.log(f"[P{phase_id}] root declares no {what}, so the gate runs "
+                     f"{whose}, each a command of its own: "
                      + ", ".join(others))
         return others
 
@@ -196,19 +208,19 @@ class RunGateScope:
         return target.kind == "project"
 
     def _touched_components(self, phase_id: str, target: ResolvedTarget,
-                            merge_base: str) -> list[str]:
+                            merge_base: str,
+                            components: dict[str, Path]) -> list[str]:
         """The components other than the Target that the phase's diff
         touches, in manifest order (`touched_components`). The diff is
         `<merge_base>..HEAD` in the phase's tree — the range its reviewer
         reads, from the merge base the caller just re-took (AIWF-104) — and
-        the components are kc's list there, so one the
+        `components` are kc's list there (`_apps_of`), so one the
         phase registered is seen, and the `[[component_paths]]` of the
         `.aiworkflowrc` there (`_component_paths_owned`). Where a file goes
         to no component — none holds it, kc lists no root and no component
         at the repo root takes it — no gate covers it, and the log says so.
         `--no-renames` names both ends of a rename, so a file moved out of a
         component touches it."""
-        components = kc_environment.load_project_dirs(target.gate_cwd)
         changed = self.git("diff", "--name-only", "--no-renames",
                            f"{merge_base}..HEAD", root=target.work_root)
         owned = self._component_paths_owned(

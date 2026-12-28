@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The checks that ask `kc`: it is on PATH, its control plane is up, the repo's manifest lists
-components, no shared repo's manifest declares a setup, and the baseline builds.
+components and has no app called `github`, no shared repo's manifest declares a setup, and the
+baseline builds.
 
 Under run the baseline *acts* first: `kc project setup` installs what the repo's lockfiles ask for
 before the build, so an install behind its lockfile does not read as a red baseline. A red or
@@ -14,10 +15,13 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import github_target
 import held_elsewhere
 import kc_environment
+from close_out_text import _join
 from gate_commands import GATE_OUTCOME_LABELS, KC_NOTHING_RAN, kc_outcome
 from preflight_answer import CONTRACT_DOC, fail, note
+from repo_apps import app_of
 
 
 def check_kc() -> None:
@@ -71,10 +75,25 @@ def list_components(root: Path, check: str) -> list[dict]:
 
 
 def check_manifest(root: Path) -> None:
+    """The manifest lists components, none of them of an app called `github`: a
+    plan names a repo on GitHub in the same form as such a component. One whose
+    files another repo holds is a `warning:` line."""
     components = list_components(root, "manifest")
     if not components:
         fail(1, "manifest", "`.kubecoder/project.yaml` declares no components.",
              f"Add at least one (the project contract: {CONTRACT_DOC}).")
+    github = [c["name"] for c in components
+              if app_of(c["name"]) == github_target.PREFIX.rstrip(":")]
+    if github:
+        fail(1, "manifest",
+             "`.kubecoder/project.yaml` has an app called `github`, by "
+             + _join([f"`{name}`" for name in github])
+             + ": what stands before the colon in a component's name is its "
+             "app, and a plan names a repo on GitHub as "
+             "`github:<owner>/<name>`, so such a component would be read as "
+             "a repo.",
+             f"Give the app another name (the project contract: "
+             f"{CONTRACT_DOC}).")
     away = held_elsewhere.outside(
         {c["name"]: Path(c["cwd"]) for c in components if c.get("cwd")}, root)
     for name, cwd in away.items():

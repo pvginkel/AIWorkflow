@@ -9,6 +9,7 @@ and its other parts through `self`.
 
 from pathlib import Path
 
+import held_elsewhere
 import project_config
 import refactor_check
 from close_out_store import ReportError, find_by_headline
@@ -138,13 +139,15 @@ class RunRefactoring:
                        ) -> dict[str, list[refactor_check.Finding]]:
         """The findings by the Target that fixes them, in the order of each
         Target's first. A spec page's is the spec repo as a plan names it
-        (`_spec_target`). A repo file's is the component that holds it, as
+        (`_spec_target`). A repo file's is the component that takes it, as
         the phase gate maps a diff (`touched_components`, with the
         `[[component_paths]]` of the stage repo's `.aiworkflowrc` as it
-        reads now): the first in kc's order where several do, `root` where
-        none does."""
+        reads now): the first in kc's order where several do, one whose
+        files another repo holds left out, since no phase can target it;
+        `root` where none does."""
         paths = [f.path for f in findings if f.repo == refactor_check.REPO]
         owned = self._component_paths_listed(paths) if paths else {}
+        away = held_elsewhere.outside(self.project_dirs, self.repo_root)
         groups: dict[str, list[refactor_check.Finding]] = {}
         for f in findings:
             if f.repo == refactor_check.SPEC:
@@ -153,7 +156,8 @@ class RunRefactoring:
                 holders, _ = touched_components(
                     self.project_dirs, self.repo_root, f.path, "",
                     owned=owned)
-                target = holders[0] if holders else ROOT_COMPONENT
+                target = next((c for c in holders if c not in away),
+                              ROOT_COMPONENT)
             groups.setdefault(target, []).append(f)
         return groups
 

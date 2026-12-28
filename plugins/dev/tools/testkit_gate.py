@@ -123,6 +123,18 @@ def split_components(cwd):
             "backend": cwd / "backend", "worker": cwd / "backend" / "worker"}
 
 
+def apps_components(cwd):
+    """A manifest of several apps: the root's, with a library at the top level;
+    Core, with a component of the docs' in its folder; and Projects."""
+    cwd = Path(cwd)
+    return {"root": cwd, "pilot-ui": cwd / "libs" / "pilot-ui",
+            "core:backend": cwd / "apps" / "core" / "backend",
+            "core:frontend": cwd / "apps" / "core" / "frontend",
+            "projects:backend": cwd / "apps" / "projects" / "backend",
+            "docs:core": cwd / "apps" / "core" / "docs",
+            "docs:root": cwd / "docs"}
+
+
 def gate_entry(name, outcome, lint=None):
     """`name`'s `gate_projects` entry: its test's outcome, and the lint's
     beside it — kc's "nothing ran" unless given, as KcExitLoop's lint

@@ -17,14 +17,18 @@ from testkit_gate import (  # noqa: E402
     BARE_LINT_ARGV,
     ROOT_ARGV,
     ROOT_LINT_ARGV,
+    TREE,
     KcExitLoop,
+    apps_components,
     base_tree,
     dockerimages_components,
     gate_diffs,
     gate_entry,
     linting,
+    outputs_of,
     split_components,
     touched_gate_run,
+    tree_is,
 )
 from testkit_loop import TAIL, V, run_to_exit  # noqa: E402
 from testkit_phase import moved_base  # noqa: E402
@@ -36,7 +40,9 @@ from testkit_slice import (  # noqa: E402
     load_state,
     make_sibling,
     make_slice,
+    phase_section,
     rc,
+    ruled_plan,
 )
 from testkit_step_lists import still_clock  # noqa: E402
 
@@ -494,6 +500,171 @@ def test_a_root_with_no_tests_gates_every_component_touched_or_not():
         assert ("[P1] test gate for worker (root declares none of its own) "
                 "waived by plan.md's `## Driver rulings`") \
             in (slice_dir / "log.txt").read_text()
+
+
+# -- a repository of several apps -----------------------------------------------
+#
+# A component's name says its app. A file of an app that is in none of its
+# components is every one's of that app, and what `root` declares none of it
+# hands to the root app's other components, never to another app's.
+
+ROOT_LINT = root_entry(lint_outcome="nothing_ran")
+SIGNED = [V["exec_done"], V["review_signoff"], *TAIL]
+
+
+def test_a_file_of_an_app_outside_its_components_gates_every_one_of_the_app():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, r, code = touched_gate_run(
+            tmp, SIGNED, [0] * 3, ["apps/core/libs/chat.py"],
+            target="core:backend", components=apps_components,
+            setup=linting(0, 0))
+        assert code == 0 and not r.script
+        # not root's any longer, and no other app's
+        assert [argv for argv, _, _ in r.phase_gate_order] == [
+            component_argv("core:backend"), lint_argv("core:backend"),
+            component_argv("core:frontend"), lint_argv("core:frontend")]
+        assert load_state(slice_dir)["phases"]["1"]["gate_projects"] == [
+            gate_entry("core:backend", "green", "green"),
+            gate_entry("core:frontend", "green", "green")]
+    # one in a component is that component's, another group's in the app's
+    # folder too, and one in no app's folder is root's
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, r, code = touched_gate_run(
+            tmp, SIGNED, [0] * 3,
+            ["apps/core/docs/page.md", "apps/dependencies.toml"],
+            target="core:backend", components=apps_components)
+        assert code == 0 and not r.script
+        assert [argv for argv, _, _ in r.phase_gate_runs] == [
+            component_argv(c) for c in ("core:backend", "root", "docs:core")]
+
+
+@still_clock
+def test_a_root_with_no_tests_hands_them_to_the_root_apps_others_alone():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, r, code = touched_gate_run(
+            tmp, SIGNED, [3, 0, 0],
+            ["Jenkinsfile", "apps/core/backend/api.py"], target="root",
+            components=apps_components, setup=linting(0, 0))
+        assert code == 0 and not r.script
+        # the library's test, and what the diff touches of another app
+        assert [argv for argv, _, _ in r.phase_gate_order] == [
+            ROOT_ARGV, ROOT_LINT_ARGV, component_argv("pilot-ui"),
+            component_argv("core:backend"), lint_argv("core:backend")]
+        assert load_state(slice_dir)["phases"]["1"]["gate_projects"] == [
+            root_entry(test_outcome="nothing_ran"),
+            {"project": "pilot-ui", "cmd": " ".join(component_argv("pilot-ui")),
+             "outcome": "green"},
+            gate_entry("core:backend", "green", "green")]
+        said = (slice_dir / "log.txt").read_text()
+        assert ("root declares no tests, so the gate runs those of the root "
+                "app's other components, each a command of its own: "
+                "pilot-ui\n") in said
+        gate_log = (outputs_of(r) / "gate_r1.log").read_text()
+        assert ("=== root declares no tests: `kc project test --project "
+                "pilot-ui` ===") in gate_log
+        assert ("=== the phase's diff touches core:backend: `kc project test "
+                "--project core:backend` ===") in gate_log
+    # none has a test: the repository may well have some
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo, r, code = touched_gate_run(
+            tmp, SIGNED, [3] * 4, ["Jenkinsfile"], target="root",
+            components=apps_components, setup=linting(0, 0))
+        assert code == 0 and not r.script
+        assert load_state(slice_dir)["phases"]["1"]["gate_green_commit"] is None
+        assert ("[P1] root, pilot-ui defines no tests — proceeding "
+                "unverified") in (slice_dir / "log.txt").read_text()
+
+
+def root_gate(r, repo, touched, rcs, lints, pid="1"):
+    """One gate of a `Target: root` in a repo of several apps, the driver's own
+    over scripted exits: (whether it passed, the commands it ran)."""
+    r.fake_git.diff_files = "\n".join(touched)
+    r.gate_rcs, r.lint_rcs = list(rcs), list(lints)
+    ps = r._phase_state(pid)
+    outputs_of(r).mkdir(parents=True, exist_ok=True)
+    before = len(r.phase_gate_order)
+    with patched(kc_environment, load_project_dirs=apps_components):
+        r.project_dirs = apps_components(repo)
+        passed, _ = r._run_gate(
+            pid, ps, outputs_of(r), r._resolve_target("root"), "base123",
+            rerun=r._rerun_of(pid, ps) if before else None)
+    return passed, [argv for argv, _, _ in r.phase_gate_order[before:]]
+
+
+def test_a_root_with_no_lint_hands_it_to_the_root_apps_others_alone():
+    ui, ui_lint = component_argv("pilot-ui"), lint_argv("pilot-ui")
+
+    def gated(touched, rcs, lints, rulings=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir, repo = make_slice(tmp, phases=[("1", "First", "root")])
+            if rulings:
+                ruled_plan(slice_dir, *rulings,
+                           body=phase_section("1", "First", "root"))
+            r = KcExitLoop(slice_dir, [], repo_root=repo)
+            r.state = {"phases": {}, "history": []}
+            passed, ran = root_gate(r, repo, touched, rcs, lints)
+            return (passed, ran, r.state["phases"]["1"]["gate_projects"],
+                    (slice_dir / "log.txt").read_text())
+
+    # the library is there for its lint alone, beside root's own
+    passed, ran, projects, said = gated(["Jenkinsfile"], [0], [3, 0])
+    assert passed and ran == [ROOT_ARGV, ROOT_LINT_ARGV, ui_lint]
+    lints = [{"cmd": " ".join(ui_lint), "outcome": "green"}]
+    assert projects == [{**ROOT_LINT, "lints": lints}]
+    assert ("root declares no lint, so the gate runs those of the root app's "
+            "other components, each a command of its own: pilot-ui\n") in said
+    assert "kc project lint --project pilot-ui GREEN" in said
+    # where the gate tests it, its lint is beside that test
+    passed, ran, projects, _ = gated(
+        ["libs/pilot-ui/index.ts", "apps/core/backend/api.py"], [0, 0, 0],
+        [3, 0, 0])
+    assert passed and ran == [ROOT_ARGV, ROOT_LINT_ARGV, ui, ui_lint,
+                              component_argv("core:backend"),
+                              lint_argv("core:backend")]
+    assert projects == [ROOT_LINT, gate_entry("pilot-ui", "green", "green"),
+                        gate_entry("core:backend", "green", "green")]
+    # and so it is where root declares no tests either
+    passed, ran, projects, _ = gated(["Jenkinsfile"], [3, 0], [3, 0])
+    assert passed and ran == [ROOT_ARGV, ROOT_LINT_ARGV, ui, ui_lint]
+    assert projects[1:] == [gate_entry("pilot-ui", "green", "green")]
+    # a red one is the gate's red
+    passed, _, projects, _ = gated(["Jenkinsfile"], [0], [3, 1])
+    assert not passed and projects[0]["lints"][0]["outcome"] == "red"
+    # one that has none to run is not, and makes no gate green
+    passed, _, projects, said = gated(["Jenkinsfile"], [0], [3, 3])
+    assert passed and projects[0]["lints"][0]["outcome"] == "nothing_ran"
+    assert "pilot-ui nothing ran" not in said
+    # a ruling on the component holds for it
+    for ruling, outcome, words in (
+            ("accept pilot-ui lint — red before this slice", "accepted",
+             "accepts its red (red before this slice)"),
+            ("gate pilot-ui — the next build — needs a browser", "waived",
+             "[P1] lint gate for pilot-ui (root declares none of its own) "
+             "waived by plan.md's `## Driver rulings`")):
+        passed, ran, projects, said = gated(["Jenkinsfile"], [0], [3],
+                                            [ruling])
+        assert passed and ran == [ROOT_ARGV, ROOT_LINT_ARGV]
+        assert projects[0]["lints"] == [
+            {"cmd": " ".join(ui_lint), "outcome": outcome}]
+        assert words in said
+
+
+def test_a_red_lint_handed_on_by_root_is_run_again_alone():
+    """It is a command of the gate like another: named to who fixes it, and
+    the one that runs again on the same tree."""
+    with tempfile.TemporaryDirectory() as tmp, tree_is(TREE):
+        slice_dir, repo = make_slice(tmp, phases=[("1", "First", "root")])
+        r = KcExitLoop(slice_dir, [], repo_root=repo)
+        r.state = {"phases": {}, "history": []}
+        passed, _ = root_gate(r, repo, ["Jenkinsfile"], [0], [3, 1])
+        assert not passed and r._red_cmds(
+            r.state["phases"]["1"], r._resolve_target("root")) \
+            == f"`{' '.join(lint_argv('pilot-ui'))}`"
+        passed, ran = root_gate(r, repo, ["Jenkinsfile"], [], [0])
+        assert passed and ran == [lint_argv("pilot-ui")]
+        # and its green stands for the next gate
+        passed, ran = root_gate(r, repo, ["Jenkinsfile"], [], [])
+        assert passed and ran == []
 
 
 def test_the_gate_takes_its_components_from_the_reviews_merge_base():

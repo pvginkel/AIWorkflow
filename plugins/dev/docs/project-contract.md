@@ -25,6 +25,59 @@ parses the YAML itself; only `kc` reads it. The manifest also declares the **cur
 
 See `kc`'s own `project-manifest.md` for the manifest schema.
 
+### Several apps in one repository (optional)
+
+**A component's name says its app**: what stands before its first colon, in `<app>:<part>`. The driver
+reads the apps from the names and folders that `kc project list` gives, so there is nothing else to set.
+
+```yaml
+projects:
+  root:
+    cwd: .
+  pilot-ui:
+    cwd: libs/pilot-ui
+  core:backend:
+    cwd: apps/core/backend
+  core:frontend:
+    cwd: apps/core/frontend
+  docs:core:
+    cwd: apps/core/docs
+  docs:root:
+    cwd: docs
+```
+
+- **A name without a colon is the root app's**: `root` itself, and a library at the top level. So is
+  `root:<part>`. The root app is one like the others, and a repository with no colon in its names is
+  that one app.
+- **An app's folder is the nearest one that holds all its components' folders**, `apps/core/` here. Where
+  they all run from one folder it is that one if it is named after the app, as `apps/agents/` for
+  `agents:app`, and else the folder above it. What lies in it and in none of its components is the
+  app's too, such as `apps/core/libs/`.
+- **A file is the innermost folder's**, a component's or an app's. So a component of another app can sit
+  in an app's folder, as `docs:core` does, and an app's folder can lie in another's.
+- **An app has only its components' own folders** in three cases: where that nearest folder is the
+  repository's root, as for `docs` here; where a component of it lies in another app's folder that is
+  inside it, as `docs:core` and `docs:projects` alone would otherwise give `docs` all of `apps/`; and
+  where another app comes to the same folder, unless it is named after this one.
+- **All else is the root app's**: a file that no app's folder holds, and `.kubecoder/project.yaml` with
+  every app's commands in it.
+- **No app can be called `github`**, since a plan names a repository on GitHub as
+  `github:<owner>/<name>`. Preflight refuses one.
+
+**The name decides which components a gate runs for a changed file**
+([run-phase.md](run-phase.md) § The per-phase round). One in a component runs that component. One of an
+app's that is in none of its components runs every component of the app. One of the root app's, a
+library's that every app uses among them, runs no component of another app but one that runs from
+the repository's root.
+
+**A library or a folder of docs gets a component of its own** where it has commands of its own, or where
+a change in it need not run the whole app around it:
+
+- A library at the top level has a name without a colon, `pilot-ui`, and is the root app's.
+- A library or a folder of docs inside an app goes in a group beside the apps: `core-libs:chat` in
+  `apps/core/libs/chat/`, `docs:core` in `apps/core/docs/`. A group is an app by its name, with no rule of
+  its own. A change there runs that component and not the app whose folder it sits in.
+
 ### The tests that failed (optional)
 
 A red test command is measured before anyone fixes it: is the red the slice's, or older? Without help
@@ -443,14 +496,14 @@ a script that is run as origin has it is on origin before the slice that adds it
 **`[[component_paths]]`** (default none) names the files a component that runs from the repo root
 owns. The phase gate runs a component for the files of the phase's diff it holds
 ([run-phase.md](run-phase.md) § The per-phase round). A component whose cwd is a directory holds
-what is in that directory. A file outside every such directory goes to `root` and to every other
+what is in that directory. A file outside every such directory, and outside
+[every app's folder](#several-apps-in-one-repository-optional), goes to `root` and to every other
 component that runs from the repo root. That is right for a component that checks the whole tree,
 and wrong for one that checks a set of files scattered through it, such as an `architecture`
 component that validates each app's `*/architecture.yaml`. Each entry is a `component`, as
 `kc project list` names it, and its `paths`, git glob pathspecs relative to the repo root, as
 `migrations.paths` are. A component with an entry takes exactly the files its paths match,
-wherever they sit, beside the component whose directory holds them, and leaves the root
-catch-all.
+wherever they sit, beside the components that hold them, and leaves the root catch-all.
 
 - `root` names no paths: it is the catch-all.
 - A component is named once.

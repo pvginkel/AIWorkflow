@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gate_commands  # noqa: E402
+import kc_environment  # noqa: E402
 import kc_session  # noqa: E402
 import plan_phases  # noqa: E402
 import plugin_install  # noqa: E402
@@ -28,7 +29,12 @@ from testkit_fixes import (  # noqa: E402
     fixes_world,
     ruled_fix,
 )
-from testkit_gate import fixer_prompt, root_components, spec_gate_run  # noqa: E402
+from testkit_gate import (  # noqa: E402
+    apps_components,
+    fixer_prompt,
+    root_components,
+    spec_gate_run,
+)
 from testkit_git import plain_git  # noqa: E402
 from testkit_loop import TAIL, ScriptedLoop, V, run_to_exit  # noqa: E402
 from testkit_measured import SELECTING_RC  # noqa: E402
@@ -192,6 +198,22 @@ def test_every_component_gate_hint_says_what_exit_3_means():
             "<c>`, for every other component the phase's diff touches, but "
             f"nothing twice. {gate_commands.NOTHING_RAN_HINT}")
         assert "Exit 3 is kc's \"nothing ran\"" in gate_commands.NOTHING_RAN_HINT
+
+
+def test_roots_gate_hint_names_the_root_apps_components_among_several_apps():
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [], repo_root=repo)
+        r.project_dirs = apps_components(repo)
+        with patched(kc_environment, load_project_dirs=apps_components):
+            assert r._gate_hint(r._resolve_target("root"), "base123") == (
+                ": `kc project test --project root`, and those of the root "
+                "app's other components, the ones with no colon in their "
+                "names or `root` before it, `--project <c>`, when that runs "
+                "nothing (exit 3); `kc project lint --project root`, and "
+                "theirs in the same way when that runs nothing; and both, "
+                "`--project <c>`, for every other component the phase's diff "
+                f"touches. {gate_commands.NOTHING_RAN_HINT}")
 
 
 def test_the_executor_prompts_name_no_gate_wrapper():

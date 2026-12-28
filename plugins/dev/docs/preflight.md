@@ -77,7 +77,7 @@ documents). The exit code is the same either way.
 | `kc` on PATH | `kc` | ✓ | ✓ | ✓ |
 | Control plane healthy: `kc status` (worker daemon + controller) | `kc_status` | – | ✓ | ✓ |
 | In a git repository: the target repo resolves | `git_repo` | ✓ | ✓ | ✓ |
-| Manifest valid: `kc project list --output=json` returns ≥1 component | `manifest` | – | ✓ | ✓ |
+| Manifest valid: `kc project list --output=json` returns ≥1 component, none of an app called `github` ([project-contract.md](project-contract.md) § Several apps in one repository) | `manifest` | – | ✓ | ✓ |
 | `.aiworkflowrc` present, parses, names no unknown key | `config` | ✓ | ✓ | ✓ |
 | `spec_repo` set, path exists (directory) | `spec_repo` | ✓ | ✓ | ✓ |
 | The spec-tree guard removed: a pre-commit hook an older plugin installed in the spec repo | `spec_tree_guard` | ✓ | ✓ | ✓ |

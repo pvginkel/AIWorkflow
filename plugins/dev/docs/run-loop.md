@@ -63,11 +63,12 @@ gates neither the wrap-up's nor the doc phase's commits in the spec repo: neithe
 there. The doc-writer runs the check itself, over its own files ([run-tail.md](run-tail.md) § Doc
 phase). **`Target: root` is the repo as a whole**: its gate is `--project root` first, and when that
 ran nothing — kc's exit 3, a root that declares no `test:` — every other component's own, as the
-full test run has them. Root's own `test:` is what a manifest's author made the whole-repo gate
-(KubeCoder's `root` is the uv workspace; the Go and TypeScript components are disjoint suites, and
-running every one there would run them all for a Python-only phase), and a root without one
-(FieldnotesApp, on purpose — its CI runner would run both suites again) was never gated at all;
-either way no suite runs twice. Each component's is a command with an hour of its own
+full test run has them, or in a repo of several apps those of the root app's other components alone
+([run-phase.md](run-phase.md) § The per-phase round). Root's own `test:` is what a manifest's author
+made the whole-repo gate (KubeCoder's `root` is the uv workspace; the Go and TypeScript components
+are disjoint suites, and running every one there would run them all for a Python-only phase), and a
+root without one (FieldnotesApp, on purpose — its CI runner would run both suites again) was never
+gated at all; either way no suite runs twice. Each component's is a command with an hour of its own
 (`GATE_TIMEOUT`), so a re-gate and the run on the merge base take the red ones alone. Until 0.10.187
 one bare `kc project test` ran them all under one hour, and PilotApp slice 091's P7 ran past it
 (AIWF-358). Every dispatch that names a `kc project … --project <component>` gate says that exit 3

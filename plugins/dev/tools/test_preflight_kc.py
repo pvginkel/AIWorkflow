@@ -4,8 +4,9 @@ A broken control plane is an *environment* fault (exit 2), and its report is rel
 stream spoke. A shared repo whose manifest declares a setup is one warning line. The run baseline
 runs `kc project setup` before its build, from the repo root under the run loop's setup timeout;
 setup never decides: a red or timed-out one is a warning line under a green build and part of a red
-build's message. check_kc and the manifest's own check are not covered here, but for the warning on
-a component whose files another repo holds, which test_held_elsewhere.py has.
+build's message. A manifest with an app called `github` is refused. check_kc and the rest of the
+manifest's own check are not covered here, but for the warning on a component whose files another
+repo holds, which test_held_elsewhere.py has.
 
 Stdlib only; runs standalone and under pytest.
 
@@ -14,6 +15,7 @@ Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_preflight_kc.py` or via pytest.
 
 import contextlib
 import io
+import json
 import shutil
 import subprocess
 import sys
@@ -25,7 +27,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kc_environment  # noqa: E402
 import preflight_kc  # noqa: E402
 from testkit_driver import patched  # noqa: E402
-from testkit_preflight import DAEMON_DOWN, fake_subprocess  # noqa: E402
+from testkit_preflight import (  # noqa: E402
+    DAEMON_DOWN,
+    fake_subprocess,
+    refused,
+    run_json,
+    scripted_subprocess,
+    stubbed,
+)
 
 HEALTHY = ("worker daemon:  ok (reachable)\n"
            "controller:     ok (reachable, authenticated)\n"
@@ -71,6 +80,41 @@ def test_a_precondition_failure_speaks_through_stderr():
             except SystemExit:
                 pass
     assert "KUBECODER_ENV_TOKEN unset" in stderr.getvalue()
+
+
+# -- check_manifest ----------------------------------------------------------
+
+def manifest_of(*names):
+    """What `kc project list --output=json` answers for these components."""
+    return json.dumps([{"name": name, "cwd": "/work/App", "description": ""}
+                       for name in names])
+
+
+def test_an_app_called_github_is_refused_with_its_components_and_why():
+    with patched(preflight_kc, subprocess=fake_subprocess(
+            0, manifest_of("root", "github:backend", "core:backend",
+                           "github:frontend"))):
+        code, message = refused(preflight_kc.check_manifest, Path("/work/App"))
+    assert code == 1
+    assert ("has an app called `github`, by `github:backend` and "
+            "`github:frontend`") in message
+    assert "a plan names a repo on GitHub as `github:<owner>/<name>`" in message
+    assert "Give the app another name" in message
+    # it is the app's name alone that is taken
+    with patched(preflight_kc, subprocess=fake_subprocess(
+            0, manifest_of("root", "github", "core:github", "githubs:app"))):
+        preflight_kc.check_manifest(Path("/work/App"))
+
+
+def test_a_slice_is_refused_on_it_when_it_is_planned_and_when_it_is_run():
+    subproc = scripted_subprocess(
+        [(("project", "list"), (0, manifest_of("github:app"), ""))])
+    for profile in ("plan", "run"):
+        with stubbed(check_kc_status=lambda: None,
+                     repo_root=lambda: Path("/work/App")):
+            code, report, _ = run_json(profile, subproc)
+        assert (code, report["check"]) == (1, "manifest"), profile
+        assert "`github:app`" in report["fact"], profile
 
 
 # -- check_baseline_build ----------------------------------------------------

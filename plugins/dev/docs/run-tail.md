@@ -23,7 +23,7 @@ count.
   plan's phases, with the check's text for its body, the findings by kind, each kind with its brief.
   The title says what it does for each kind: `### P<n> — Split the files over <limit> lines, cut the
   functions at complexity <bar> or over and merge the identical code in <Target>`. Behaviour never
-  changes. A file's Target is the component that holds it, as the gate maps a diff
+  changes. A file's Target is the component that takes it, as the gate maps a diff
   ([run-phase.md](run-phase.md) § The per-phase round), the first in `kc project list`'s order where
   several do, `root` where none does. Identical code goes by its first copy's file, and a spec
   page's Target is the spec repo. The phase is on record first (`refactor`), then in the plan,

@@ -88,10 +88,11 @@ def sweep_row(sweep, component, verb="test"):
 API = ('def get(x):\n    """Return x, doubled."""\n    return x * 2\n')
 
 
-def tail_repo(tmp, config=None, files=None, loop=None, **kw):
+def tail_repo(tmp, config=None, files=None, loop=None,
+              components=split_components, **kw):
     """A slice and its repo under real git, laid out as split_components
-    lists it, `files` beside, swept once, green unless `kw`, the loop's own,
-    scripts another: (the loop, the repo)."""
+    lists it, `files` beside, swept once over `components`, green unless
+    `kw`, the loop's own, scripts another: (the loop, the repo)."""
     slice_dir, repo = make_slice(tmp, config=config)
     for rel, text in (("frontend/App.tsx", "app\n"), ("backend/api.py", API),
                       ("backend/worker/job.py", "run = 1\n"),
@@ -104,7 +105,7 @@ def tail_repo(tmp, config=None, files=None, loop=None, **kw):
     r = (loop or SweepRunLoop)(slice_dir, [], repo_root=repo, **kw)
     r._spec_root = (Path(tmp) / "specs").resolve()
     r.state["bases"] = {str(repo): "main"}
-    run_sweep(r, repo, split_components(repo), sh(repo, "rev-parse", "HEAD"))
+    run_sweep(r, repo, components(repo), sh(repo, "rev-parse", "HEAD"))
     return r, repo
 
 

@@ -17,6 +17,7 @@ from testkit_driver import PROJECT, RunLoop, patched  # noqa: E402
 from testkit_gate import (  # noqa: E402
     TREE,
     KcExitLoop,
+    apps_components,
     gate_rows,
     outputs_of,
     split_components,
@@ -385,6 +386,73 @@ def test_a_tail_gate_runs_in_full_what_it_cannot_attribute():
         r.state["gate_sweep"]["trees"] = {str(repo.resolve()): "0" * 40}
         edit(repo, "frontend/App.tsx", "app, fixed\n")
         assert tail_gate(r, {"gate_runs": 0}) == (True, EVERY)
+
+
+def apps_repo(tmp, components=apps_components):
+    """A repo of several apps under real git, swept once green over all of
+    them."""
+    return tail_repo(tmp, components=components, files={
+        "Jenkinsfile": "node {}\n", "libs/pilot-ui/index.ts": "ui\n",
+        "apps/core/backend/api.py": API, "apps/core/libs/chat.py": API,
+        "apps/projects/backend/api.py": API, "apps/core/docs/page.md": "page\n"})
+
+
+def test_the_root_apps_changes_run_the_root_apps_components_at_the_tail():
+    """What is no one component's, the manifest that holds every command among
+    it, is every one's of the root app and of no other."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = apps_repo(tmp)
+        ds = {"gate_runs": 0}
+        edit(repo, ".kubecoder/project.yaml", "projects: {a: {}}\n")
+        assert tail_gate(r, ds, apps_components) == (
+            True, verbs("root", "pilot-ui"))
+        # beside a change of an app's own
+        edit(repo, ".kubecoder/project.yaml", "projects: {b: {}}\n")
+        edit(repo, "apps/projects/backend/api.py", API.replace("x * 2", "x + x"))
+        assert tail_gate(r, ds, apps_components) == (
+            True, verbs("root", "pilot-ui", "projects:backend"))
+        # a file of root's own is root's
+        edit(repo, "Jenkinsfile", "node { sh 'x' }\n")
+        assert tail_gate(r, ds, apps_components) == (True, verbs("root"))
+        # and a library that is a component of its own is that component's
+        edit(repo, "libs/pilot-ui/index.ts", "ui, edited\n")
+        assert tail_gate(r, ds, apps_components) == (True, verbs("pilot-ui"))
+    # a file no component takes: kc lists no root
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        def rootless(cwd):
+            return {c: d for c, d in apps_components(cwd).items()
+                    if c != "root"}
+
+        r, repo = apps_repo(tmp, rootless)
+        edit(repo, "Makefile", "all:\n")
+        assert tail_gate(r, {"gate_runs": 0}, rootless) == (
+            True, verbs("pilot-ui"))
+
+
+def test_a_file_of_an_app_outside_its_components_runs_the_app_at_the_tail():
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        r, repo = apps_repo(tmp)
+        ds = {"gate_runs": 0}
+        edit(repo, "apps/core/libs/chat.py", API.replace("x * 2", "x + x"))
+        assert tail_gate(r, ds, apps_components) == (
+            True, verbs("core:backend", "core:frontend"))
+        # a page of the docs' component in that folder is the component's
+        edit(repo, "apps/core/docs/page.md", "page, edited\n")
+        assert tail_gate(r, ds, apps_components) == (
+            True, ["docs:core lint", "docs:core build"])
+
+
+def test_a_root_with_no_tests_has_the_root_apps_others_tested_at_the_tail():
+    for declares in (True, False):
+        with tempfile.TemporaryDirectory() as tmp, plain_git():
+            r, repo = apps_repo(tmp)
+            [green] = [g for g in r.state["gate_greens"]
+                       if (g["component"], g["verb"]) == ("root", "test")]
+            green["outcome"] = "green" if declares else "nothing_ran"
+            edit(repo, "lib.py", "LIMIT = 6\n")
+            _, calls = tail_gate(r, {"gate_runs": 0}, apps_components)
+            assert calls == ["root lint", "root build", "root test"] + (
+                [] if declares else ["pilot-ui test"])
 
 
 def test_a_repo_of_one_component_is_gated_whole_on_any_change():

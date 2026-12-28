@@ -172,6 +172,15 @@ class RunDispatch:
                 f"`{self.cfg.migration_check}` from {work}, red on any exit "
                 "but 0" if globs and self.cfg.migration_check else "")
         where = "" if work == self.repo_root else f" from {work}"
+        if self._is_root(target) and self._apps_of(target).several:
+            return (f": {first}`kc project test --project root`{where}, and "
+                    "those of the root app's other components, the ones with "
+                    "no colon in their names or `root` before it, `--project "
+                    "<c>`, when that runs nothing (exit 3); `kc project lint "
+                    "--project root`, and theirs in the same way when that "
+                    "runs nothing; and both, `--project <c>`, for every other "
+                    f"component the phase's diff touches{last}. "
+                    f"{NOTHING_RAN_HINT}")
         if self._is_root(target):
             return (f": {first}`kc project test --project root`{where}, and "
                     "every other component's own, `--project <c>`, when that "

@@ -22,7 +22,7 @@ import refactor_check  # noqa: E402
 import refactor_split  # noqa: E402
 from run_prompts import LIMIT_LINE  # noqa: E402
 from testkit_driver import PROJECT, RunLoop, patched  # noqa: E402
-from testkit_gate import split_components  # noqa: E402
+from testkit_gate import apps_components, split_components  # noqa: E402
 from testkit_loop import (  # noqa: E402
     TAIL,
     ScriptedLoop,
@@ -171,6 +171,39 @@ def test_the_files_over_the_limit_get_a_split_phase_per_target():
             "code-writer")
         assert "4 phases (1 planned, P2, P3, P4 appended)" \
             in close_out_document.run_header(state)
+
+
+def split_targets(repo_components, *paths):
+    """The Target that fixes a finding in each of `paths`, as the driver picks
+    it in a repo of these components."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        r = ScriptedLoop(slice_dir, [], repo_root=repo)
+        r.project_dirs = repo_components(repo)
+        return {f.path: target for target, mine in r._split_targets(
+            [over(path) for path in paths]).items() for f in mine}
+
+
+def test_a_finding_in_an_apps_folder_goes_to_that_app():
+    """In none of the app's components, it is its first one's in kc's order,
+    and no longer root's."""
+    assert split_targets(
+        apps_components, "apps/core/libs/chat.py", "apps/core/docs/page.md",
+        "apps/core/frontend/App.tsx", "apps/projects/README.md",
+        "apps/dependencies.toml", "libs/other/x.py") == {
+            "apps/core/libs/chat.py": "core:backend",
+            "apps/core/docs/page.md": "docs:core",
+            "apps/core/frontend/App.tsx": "core:frontend",
+            "apps/projects/README.md": "projects:backend",
+            "apps/dependencies.toml": "root", "libs/other/x.py": "root"}
+
+    # never to a component that no phase can target
+    def elsewhere(cwd):
+        return {"root": cwd, "core:client": cwd.parent / "Client",
+                "core:backend": cwd / "apps" / "core" / "backend"}
+
+    assert split_targets(elsewhere, "apps/core/libs/chat.py") == {
+        "apps/core/libs/chat.py": "core:backend"}
 
 
 def test_a_file_the_split_phases_left_over_is_a_decision_for_the_operator():
@@ -568,6 +601,16 @@ def test_a_dry_run_of_a_plan_with_no_phases_lists_the_split_phases():
         assert (slice_dir / "plan.md").read_text() == NO_PHASES_PLAN
         assert sorted(p.name for p in slice_dir.iterdir()) == [
             "plan.md", "verification.json"]
+
+
+def test_a_dry_run_says_whose_tests_stand_in_for_roots_among_several_apps():
+    with tempfile.TemporaryDirectory() as tmp:
+        code, out, err, _ = dry_run_no_phases(
+            tmp, counting([over("README.md")]), components=apps_components)
+        assert code == 0, err
+        assert out.splitlines()[-1].endswith(
+            "gate: kc project test --project root (else the root app's other "
+            "components' own when it runs nothing)")
 
 
 def test_a_dry_run_of_a_plan_with_no_phases_and_nothing_to_split_fails():

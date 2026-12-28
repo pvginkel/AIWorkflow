@@ -37,6 +37,7 @@ from gate_output import _file_size, _last_line
 from kc_environment import unavailable_tool
 from loop_errors import Bailout
 from plan_rulings import Ruling
+from repo_apps import RepoApps
 
 
 @dataclass
@@ -48,7 +49,8 @@ class GateRun:
     check: list[str] | None         # the spec check
     argv: list[str] | None          # the Target's own test
     migration: tuple | None         # `_migration_check`'s answer
-    touched: list[str] | None       # the components the phase's diff touches
+    apps: RepoApps | None           # the repo's; None for a gate of it whole
+    touched: list[str]              # the components the phase's diff touches
     gates: list                     # the gate rulings, for those components
     accepts: list                   # the accept rulings on lint
     selection: dict | None
@@ -124,12 +126,13 @@ class RunGate:
         unverified. The history row says `nothing_ran`, never green.
 
         `Target: root`'s own gate is two steps: root's own `test:` first,
-        then every other component's, only when that ran nothing. Root's own
+        then those of the root app's other components, only when that ran
+        nothing: every other component, in a repo of one app. Root's own
         statement is what the manifest's author made root's gate (KubeCoder's
         is the uv workspace's one pytest run; every component's there would
         also run the disjoint suites for a Python-only phase); where root
         declares none (FieldnotesApp, on purpose: its CI runner runs both
-        component suites itself), the whole repo is the gate instead of an
+        component suites itself), its app whole is the gate instead of an
         unverified pass. Either way no suite runs twice. Each component's is
         a command of its own, as in the full test run, GATE_TIMEOUT to itself
         and its own entry in `gate_projects`, so a re-gate and the merge base
@@ -163,9 +166,13 @@ class RunGate:
         gated, while the plans said tsc was green at the phase's gate and
         the reviewer was told not to re-run it): `kc project lint` over the
         test's own scope right after it, into the same log, recorded as the
-        entry's `lint`. `Target: root` lints in two steps too, root's own and
-        then the bare `kc project lint`, on the lint's own outcome: a lint
-        takes minutes, so one command holds them all. A red lint reds
+        entry's `lint`. `Target: root` lints in two steps too, on the lint's
+        own outcome: root's own, and then, in a repo of one app, the bare `kc
+        project lint`: a lint takes minutes, so one command holds them all.
+        In a repo of several apps the bare one would lint the others too, so
+        the second step is the root app's other components, each a command of
+        its own: beside its test where the gate tests it, else among root's
+        `lints`. A red lint reds
         the gate, a fix round like a red test; a lint that ran nothing is a
         project with no lint to run, and neither reds the gate, nor makes it
         nothing ran, nor is named uncovered; a clean one never makes green
@@ -280,7 +287,8 @@ class RunGate:
                  f"{GATE_OUTCOME_LABELS[outcome]} ({duration_s}s, "
                  f"{ran_text}) {tail[:120]}")
         if outcome == "nothing_ran":
-            what = ("the repo" if self._is_root(target) else
+            what = ("the repo" if self._is_root(target)
+                    and not gate.apps.several else
                     ", ".join(p["project"] for p in gate.projects
                               if p["outcome"] == "nothing_ran"))
             self.log(f"[P{phase_id}] {what} defines no tests — "
@@ -310,10 +318,12 @@ class RunGate:
         """The gate as it is about to run: the components it takes in beside
         the Target and the rulings that hold for them, the migration check,
         the tree it runs on, and what stands there for a command."""
-        touched = (self._touched_components(phase_id, target, merge_base)
-                   if self._gates_touched(target) else None)
+        apps = self._apps_of(target) if self._gates_touched(target) else None
+        touched = (self._touched_components(phase_id, target, merge_base,
+                                            apps.dirs)
+                   if apps is not None else [])
         gates = ([(r, t) for r, t in self._current_rulings()
-                  if r.kind == "gate"] if touched is not None else [])
+                  if r.kind == "gate"] if apps is not None else [])
         accepts = self._lint_accepts() if argv is not None else []
         migration = self._migration_check(target, merge_base,
                                           self._owed_migrations(ps))
@@ -324,9 +334,9 @@ class RunGate:
         tree = self._tree_now(target.work_root)
         runner = (self._earlier_runner(phase_id, target, tree, reused, rerun)
                   if tree or (rerun and rerun.get("measured")) else None)
-        return GateRun(phase_id, target, check, argv, migration, touched,
-                       gates, accepts, selection, log_path, tree, runner,
-                       reused)
+        return GateRun(phase_id, target, check, argv, migration, apps,
+                       touched, gates, accepts, selection, log_path, tree,
+                       runner, reused)
 
     def _gate_opening(self, gate: GateRun, rerun: dict | None) -> str:
         """What the narration says a gate is about to run."""
@@ -384,7 +394,6 @@ class RunGate:
         """The Target's test and lint, then those of the components beside
         it."""
         phase_id, target, log_path = gate.phase_id, gate.target, gate.log_path
-        touched = gate.touched
         if gate.check is not None:
             log_file.write(f"\n=== `{' '.join(gate.argv)}` from "
                            f"{target.gate_cwd} ===\n")
@@ -393,26 +402,36 @@ class RunGate:
             gate.runs, selection=gate.selection)
         lint, lint_outcome = self._gate_target_verb(
             phase_id, lint_twin(gate.argv), target, log_file, log_path,
-            gate.runner, gate.runs, accepts=gate.accepts)
-        gate.projects.append({"project": target.name,
-                              "cmd": " ".join(argv), "outcome": outcome,
-                              "lint": {"cmd": " ".join(lint),
-                                       "outcome": lint_outcome}})
+            gate.runner, gate.runs, accepts=gate.accepts,
+            several=gate.apps is not None and gate.apps.several)
+        entry = {"project": target.name, "cmd": " ".join(argv),
+                 "outcome": outcome,
+                 "lint": {"cmd": " ".join(lint), "outcome": lint_outcome}}
+        gate.projects.append(entry)
+        if gate.apps is None:
+            return
+        root = self._is_root(target)
         # root's lint fell back to the bare command, and it ran:
         # every component's, a touched one's too (AIWF-154)
-        bare_lint = (self._is_root(target) and lint == REPO_LINT_ARGV
+        bare_lint = (root and lint == REPO_LINT_ARGV
                      and lint_outcome != "accepted")
-        # root declares no tests: every component's are its gate
-        whole = (self._other_components(phase_id, target)
-                 if outcome == "nothing_ran" and self._is_root(target)
-                 else [])
-        if whole:   # a suite's tail is the row's, not that
-            gate.first = len(gate.runs)
-        for component in whole or touched or ():
+        # root declares none: those of its app's other components are its gate
+        whole = (self._handed_on(phase_id, target, "tests")
+                 if root and outcome == "nothing_ran" else [])
+        linted = (self._handed_on(phase_id, target, "lint")
+                  if root and lint_outcome == "nothing_ran" and not bare_lint
+                  else [])
+        beside = [c for c in gate.apps.dirs
+                  if c in whole or c in gate.touched]
+        if alone := [c for c in linted if c not in beside]:
+            entry["lints"] = [self._gate_lint_for_root(gate, c, log_file)
+                              for c in alone]
+        if root and beside and outcome == "nothing_ran":
+            gate.first = len(gate.runs)   # a suite's tail is the row's, not that
+        for component in beside:
             gate.projects.append(self._gate_component(
-                phase_id, component, target, gate.gates, gate.accepts,
-                log_file, log_path, gate.runner, gate.runs, bare_lint,
-                gate.selection, component in (touched or ()), bool(whole)))
+                gate, component, log_file, bare_lint, component in whole,
+                component in linted))
 
     def _add_gate_figures(self, projects: list[dict]) -> None:
         """What each test's own output counted, and the folders a red one's
@@ -468,7 +487,8 @@ class RunGate:
                           target: ResolvedTarget, log_file, log_path: Path,
                           replay: Callable | None, runs: list,
                           accepts: list | None = None,
-                          selection: dict | None = None
+                          selection: dict | None = None,
+                          several: bool = False
                           ) -> tuple[list[str], str]:
         """The Target's test, or — given `accepts`, the accept rulings on
         lint — the lint beside it (AIWF-105), run into the gate's log, its
@@ -476,8 +496,9 @@ class RunGate:
         stands, that outcome). `Target: root`'s lint takes two steps — root's
         own statement, then the bare `kc project lint`, every component once,
         only when that ran nothing; the second step's run takes the first's
-        place in `runs`. Its test takes the first alone: every component's,
-        where root declares none, is the caller's (`_gate_suites`). A lint an
+        place in `runs`. Its test takes the first alone, and so does its lint
+        in a repo of `several` apps: those of the root app's other components,
+        where root declares none, are the caller's (`_gate_suites`). A lint an
         accept ruling covers is not run (`_lint_accepted`), and stands
         `accepted`: root's own by a ruling on root or the repo, the bare one
         by any ruling in the repo, as `_covering` reads a whole-repo command.
@@ -494,7 +515,7 @@ class RunGate:
         runs.append(self._gate_cmd_outcome(phase_id, argv, target, log_file,
                                            log_path, replay,
                                            selection=selection))
-        if not lint or runs[-1][0] != "nothing_ran" \
+        if not lint or several or runs[-1][0] != "nothing_ran" \
                 or not self._is_root(target):
             return argv, runs[-1][0]
         whole = REPO_LINT_ARGV
@@ -575,71 +596,104 @@ class RunGate:
         return {"project": MIGRATION_CHECK_NAME, "cmd": cmd,
                 "outcome": outcome}
 
-    def _gate_component(self, phase_id: str, component: str,
-                        target: ResolvedTarget, gates: list, accepts: list,
-                        log_file, log_path: Path, replay: Callable | None,
-                        runs: list, bare_lint: bool = False,
-                        selection: dict | None = None, touched: bool = True,
-                        whole: bool = False) -> dict:
+    def _gate_component(self, gate: GateRun, component: str, log_file,
+                        bare_lint: bool, whole: bool, linted: bool) -> dict:
         """One component gated beside the Target, as the Target is — `kc
         project test --project <c>`, then the lint beside it (AIWF-105),
         from the Target's tree, into the same log, each under a header, each
-        run's (outcome, tail) appended to `runs` — or, where a gate ruling
-        covers it, both waived unrun as `_phase_gate` waives a Target; a
+        run's (outcome, tail) appended to the gate's `runs` — or, where a gate
+        ruling covers it, both waived unrun as `_phase_gate` waives a Target; a
         lint an accept ruling covers alone is not run (`_lint_accepted`).
-        The phase's diff touches it (`touched`), or `Target: root` declares
-        no tests and every component's are its gate (`whole`): one the diff
-        does not touch is there for its test, and has no `lint` where root's
-        own lint ran. With `bare_lint`, root's lint fell back to the bare
+        The phase's diff touches it, or `Target: root` declares no tests and
+        those of its app's other components are its gate (`whole`): one the
+        diff does not touch is there for its test, and has no `lint` where
+        root's own lint ran — but has one where root declares none and hands
+        it on (`linted`). With `bare_lint`, root's lint fell back to the bare
         command, which ran every component's: not run again, said under its
         header, and recorded `covered` (AIWF-154). Its `gate_projects` entry
-        either way. `replay` and `selection` are `_gate_cmd_outcome`'s."""
+        either way."""
         argv, lint = component_gate_argv(component), component_lint_argv(component)
         cmd, lint_cmd = " ".join(argv), " ".join(lint)
         touches = f"the phase's diff touches {component}: "
         where = "root declares no tests: " if whole else touches
-        ruling = self._covering(gates, target.git_root, component)
+        ruling = self._covering(gate.gates, gate.target.git_root, component)
         if ruling is not None:
             why = ("root declares none of its own" if whole
                    else "the phase's diff touches it")
-            self.log(f"[P{phase_id}] test gate for {component} ({why}) waived "
-                     "by plan.md's `## Driver rulings` (substitute: "
-                     f"{ruling.substitute_text}) — not run")
-            self._report_ruling(ruling, "phase gate")
-            log_file.write(f"\n=== {where}"
-                           f"`{cmd}` and `{lint_cmd}` waived by plan.md's `## "
-                           f"Driver rulings` (substitute: "
-                           f"{ruling.substitute_text}) — not run ===\n")
-            log_file.flush()
+            self._gate_waived(gate, "test", component, why, ruling,
+                              f"{where}`{cmd}` and `{lint_cmd}`", log_file)
             return {"project": component, "cmd": cmd, "outcome": "waived",
                     "lint": {"cmd": lint_cmd, "outcome": "waived"}}
-
-        def run(verb_argv: list[str], why: str) -> str:
-            log_file.write(f"\n=== {why}`{' '.join(verb_argv)}` ===\n")
-            log_file.flush()
-            runs.append(self._gate_cmd_outcome(phase_id, verb_argv, target,
-                                               log_file, log_path, replay,
-                                               selection=selection))
-            return runs[-1][0]
-
-        entry = {"project": component, "cmd": cmd, "outcome": run(argv, where)}
-        ruling = self._covering(accepts, target.git_root, component)
-        if ruling is not None and touched:
-            self._lint_accepted(phase_id, lint, ruling, log_file, touches)
+        entry = {"project": component, "cmd": cmd,
+                 "outcome": self._gate_component_cmd(gate, argv, where,
+                                                     log_file)}
+        # why the gate lints it, None where it does not
+        lint_for = (touches if component in gate.touched else
+                    "root declares no lint: " if linted else None)
+        ruling = self._covering(gate.accepts, gate.target.git_root, component)
+        if ruling is not None and lint_for:
+            self._lint_accepted(gate.phase_id, lint, ruling, log_file, lint_for)
             outcome = "accepted"
         elif bare_lint:
             bare = " ".join(REPO_LINT_ARGV)
             log_file.write(f"\n=== `{lint_cmd}` not run — the bare `{bare}` "
                            "above ran every component ===\n")
             log_file.flush()
-            self.log(f"[P{phase_id}] `{lint_cmd}` not run — root's gate fell "
-                     f"back to the bare `{bare}`, which ran every component")
+            self.log(f"[P{gate.phase_id}] `{lint_cmd}` not run — root's gate "
+                     f"fell back to the bare `{bare}`, which ran every "
+                     "component")
             outcome = "covered"
-        elif touched:
-            outcome = run(lint, touches)
+        elif lint_for:
+            outcome = self._gate_component_cmd(gate, lint, lint_for, log_file)
         else:
             return entry
         return {**entry, "lint": {"cmd": lint_cmd, "outcome": outcome}}
+
+    def _gate_lint_for_root(self, gate: GateRun, component: str,
+                            log_file) -> dict:
+        """The lint of one of the root app's other components, which the gate
+        of a `Target: root` that declares none runs in root's place and which
+        it does not test: one of the `lints` on root's `gate_projects` entry.
+        A gate ruling on the component waives it, and an accept ruling on its
+        lint keeps it from running, as beside a test."""
+        lint = component_lint_argv(component)
+        cmd, where = " ".join(lint), "root declares no lint: "
+        root = gate.target.git_root
+        if (ruling := self._covering(gate.gates, root, component)) is not None:
+            self._gate_waived(gate, "lint", component,
+                              "root declares none of its own", ruling,
+                              f"{where}`{cmd}`", log_file)
+            return {"cmd": cmd, "outcome": "waived"}
+        ruling = self._covering(gate.accepts, root, component)
+        if ruling is not None:
+            self._lint_accepted(gate.phase_id, lint, ruling, log_file, where)
+            return {"cmd": cmd, "outcome": "accepted"}
+        return {"cmd": cmd, "outcome": self._gate_component_cmd(
+            gate, lint, where, log_file)}
+
+    def _gate_component_cmd(self, gate: GateRun, argv: list[str], where: str,
+                            log_file) -> str:
+        """One command of a component beside the Target, run into the gate's
+        log under a header that says why it is there: its outcome."""
+        log_file.write(f"\n=== {where}`{' '.join(argv)}` ===\n")
+        log_file.flush()
+        gate.runs.append(self._gate_cmd_outcome(
+            gate.phase_id, argv, gate.target, log_file, gate.log_path,
+            gate.runner, selection=gate.selection))
+        return gate.runs[-1][0]
+
+    def _gate_waived(self, gate: GateRun, verb: str, component: str, why: str,
+                     ruling: Ruling, cmds: str, log_file) -> None:
+        """A component's part of the gate that a gate ruling waives, said in
+        the narration and in the gate's log, and the ruling reported."""
+        self.log(f"[P{gate.phase_id}] {verb} gate for {component} ({why}) "
+                 "waived by plan.md's `## Driver rulings` (substitute: "
+                 f"{ruling.substitute_text}) — not run")
+        self._report_ruling(ruling, "phase gate")
+        log_file.write(f"\n=== {cmds} waived by plan.md's `## Driver rulings` "
+                       f"(substitute: {ruling.substitute_text}) — not run "
+                       "===\n")
+        log_file.flush()
 
     @staticmethod
     def _gate_projects(ps: dict) -> list[dict]:
@@ -660,6 +714,7 @@ class RunGate:
                 and isinstance(p.get("cmd"), str)
                 and p.get("outcome") in GATE_ENTRY_OUTCOMES
                 and lint_ok(p.get("lint"))
+                and all(map(lint_ok, p.get("lints") or ()))
                 for p in projects):
             return []
         return projects

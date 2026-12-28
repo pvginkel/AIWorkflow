@@ -121,41 +121,43 @@ review, not a cost. Then:
   also runs every other kc project the phase's diff touches, after the Target's own: `kc project test --project <c>`
   each, into the same `gate_r<N>.log`, every one run so that every red is known. The diff is the
   phase's, `git diff --name-only <merge-base>..HEAD`, so what the gate covers is what the phase
-  changed. A file belongs to the component
-  whose directory holds it most deeply. A file no component deeper than the repo root holds
-  belongs to `root`, where kc lists one, and to every other component that runs from the repo
-  root, except one that names its files in `.aiworkflowrc`'s `[[component_paths]]`
+  changed. A file belongs to the component whose directory holds it most deeply. One in an app's
+  folder that is in none of its components belongs to every component of that app
+  ([project-contract.md](project-contract.md) § Several apps in one repository). Any other file
+  belongs to `root`, where kc lists one, and to every other component that runs from the repo root,
+  except one that names its files in `.aiworkflowrc`'s `[[component_paths]]`
   ([project-contract.md](project-contract.md)). That component takes exactly the files its paths
-  match, wherever they sit, beside the component whose directory holds them, and the phase's
-  tree's `.aiworkflowrc` says which they are. A file no component takes is logged as one no gate
-  covers. Any red
-  is the gate's red, and the fix round's prompt names the red commands; a touched component
+  match, wherever they sit, beside the components that hold them, and the phase's tree's
+  `.aiworkflowrc` says which they are. A file no component takes is logged as one no gate covers.
+  Any red is the gate's red, and the fix round's prompt names the red commands; a touched component
   that ran nothing (exit 3, a `root` with no `test:` among them) is not red, nor is one a `gate`
-  ruling covers, which is not run. A waived Target runs nothing at all, as
-  before, and a whole-repo Target's gate — a sibling repo path, a GitHub clone — is bare `kc
-  project test`, the repo's already. A root that declares no tests gates every component, touched or
-  not, and each once. A frontend phase in PilotApp (2026-10-19) also added a backend endpoint
-  and its tests; the reviewer was told GREEN about the frontend suite alone and ran the
-  backend's itself only because it noticed (AIWF-91). A root phase in KubeCoder (2026-11-03)
-  changed Go code under `worker/` and gated green on root's own suite, though its plan said the
-  worker would be gated (AIWF-154). Until 0.10.97 the deepest directory won outright, so in
-  KubeCoder, whose `manual` runs from the repo root beside `root`, a worker phase's change to
-  `controller/tests/` gated `manual` and never root's 5133 tests; in DockerImages, `architecture`
-  validates every `*/architecture.yaml` from the root and lost `git-sync/architecture.yaml` to
-  `git-sync` (AIWF-243).
+  ruling covers, which is not run. A waived Target runs nothing at all, as before, and a whole-repo
+  Target's gate — a sibling repo path, a GitHub clone — is bare `kc project test`, the repo's
+  already. A root that declares no tests gates the root app's other
+  components, touched or not, and each once: in a repo of one app, every component. A frontend phase
+  in PilotApp (2026-10-19) also added a backend endpoint and its tests; the reviewer was told GREEN
+  about the frontend suite alone and ran the backend's itself only because it noticed (AIWF-91). A
+  root phase in KubeCoder (2026-11-03) changed Go code under `worker/` and gated green on root's own
+  suite, though its plan said the worker would be gated (AIWF-154). Until 0.10.97 the deepest
+  directory won outright, so in KubeCoder, whose `manual` runs from the repo root beside `root`, a
+  worker phase's change to `controller/tests/` gated `manual` and never root's 5133 tests; in
+  DockerImages, `architecture` validates every `*/architecture.yaml` from the root and lost
+  `git-sync/architecture.yaml` to `git-sync` (AIWF-243).
 - **The gate lints what it tests** — beside each `kc project test` the gate runs, it runs the same
   project's `kc project lint`, into the same log: `--project <c>` for the Target and every touched
   component; root's in two steps, `--project root` and then bare `kc project lint` where that ran
   nothing, decided apart from the test's; bare in a whole-repo sibling, and in a spec repo that
   carries a manifest, after the test. The bare lint ran every component's, so none is linted again:
   `gate_projects` records each one's as `covered`, neither red nor green. A lint takes minutes, so
-  root's is one command where its tests are not. A component that is there only because root
-  declares no tests has no lint of its own beside its test. A red lint is the gate's red and a fix
-  round, like a red test. A lint that ran nothing (no lint statement) is skipped: it neither reds
-  the gate nor makes a gate green whose tests ran nothing. A lint an `accept` ruling covers is not
-  run ([run-loop.md](run-loop.md) § Driver rulings). PilotApp slices 008 (P10) and 020 (P9) gated a
-  frontend on Playwright alone, so its `pnpm check` — eslint, `tsc -b`, knip — waited for the full
-  test run, while the plans said "tsc is green at this phase's gate."
+  root's is one command where its tests are not. In a repo of several apps the bare lint would run
+  the other apps' too, so root's second step there is `--project <c>` for each of the root app's
+  other components, whether the gate tests it or not. Otherwise a component that is there only
+  because root declares no tests has no lint of its own beside its test. A red lint is the gate's
+  red and a fix round, like a red test. A lint that ran nothing (no lint statement) is skipped: it
+  neither reds the gate nor makes a gate green whose tests ran nothing. A lint an `accept` ruling
+  covers is not run ([run-loop.md](run-loop.md) § Driver rulings). PilotApp slices 008 (P10) and 020
+  (P9) gated a frontend on Playwright alone, so its `pnpm check` — eslint, `tsc -b`, knip — waited
+  for the full test run, while the plans said "tsc is green at this phase's gate."
 - **The driver gates; the writer runs the tests its change touches.** No code-writer dispatch runs
   the phase gate. The first round, a fix phase's round and a gate-fix round each run the tests their
   change touches, the linter once, and hand back; each dispatch names the gate the driver runs after
@@ -350,11 +352,12 @@ review, not a cost. Then:
   still counts for no `test`. A component's own green says nothing of what another component's
   change does to it; the full test run says that, since it runs them all on one tree and never takes
   a green by this rule. So a green counts here from the last full test run of that repo on: one that
-  run ran or took, or one a gate after it ran. A suite it left red is run again. What the driver
-  cannot attribute runs in full: a change to the repo's `.kubecoder/project.yaml`, a file no
-  component takes, a tree git no longer has, a repo the full test run never took in. A component
-  whose files another repo holds goes by that repo's tree. A file that `root` alone takes is every
-  component's for a `test` where root declares none, as it is at a phase gate there: nothing else
+  run ran or took, or one a gate after it ran. A suite it left red is run again. Where git no
+  longer has the tree, and in a repo the full test run never took in, everything runs. A component
+  whose files another repo holds goes by that repo's tree. A change that is no one component's
+  counts for every component of the root app, which in a repo of one app is every component: one to
+  the repo's `.kubecoder/project.yaml`, and one to a file no component takes. So does a file that
+  `root` alone takes for a `test` where root declares none, as at a phase gate there: nothing else
   would test it. A `lint` or a `build` that reads such a file is not run again for it, and the
   push's build shows that red (AIWF-367). Left out: a suite that exercises another component, as
   PilotApp's Playwright suite boots its backend, is not run at the tail after a change to that

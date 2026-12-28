@@ -404,11 +404,13 @@ run's record.
 - `gate_cmd`: the Target's own test command, or on a spec-repo phase the repo's own, the spec check's where
   it has no manifest.
 - `gate_projects`: what the last gate ran or waived, an entry per kc project, the Target first, then every
-  other component the diff touches, or every other one where root declares no tests: `project`, `cmd`,
-  `outcome` (`green`, `red`, `nothing_ran`, `waived`), `test_counts` as a full test run's row has them, the
-  `artifacts` of a red test, and beside it its `lint`, `cmd` and `outcome`, which can also be `covered`,
-  root's bare lint having run it, or `accepted`. One the diff does not touch has a `lint` only where root's
-  went bare. On a spec-repo phase `spec_check` comes first, and an owed `migration_check` last, neither with
+  other component the diff touches, and every other one of the root app where root declares no tests:
+  `project`, `cmd`, `outcome` (`green`, `red`, `nothing_ran`, `waived`), `test_counts` as a full test run's
+  row has them, the `artifacts` of a red test, and beside it its `lint`, `cmd` and `outcome`, which can also
+  be `covered`, root's bare lint having run it, or `accepted`. One the diff does not touch has a `lint` only
+  where root's went bare, or where root declares none in a repo of several apps. A component of the root
+  app's that such a gate lints and does not test is in the `lints` of root's entry, by its `cmd` and
+  `outcome`. On a spec-repo phase `spec_check` comes first, and an owed `migration_check` last, neither with
   a `lint`.
 - In a repo whose phase gates select, `gate_selection`, the last gate's two files as `changed` and `named`,
   with the `origin` commit `changed` is counted from where the branch merged it; and `named_tests`, those

@@ -514,7 +514,10 @@ def _dry_run_target(loop: RunLoop, target: ResolvedTarget,
     else:
         gate = None
     if loop._is_root(target):
-        gate += " (else every other component's own when it runs nothing)"
+        whose = ("the root app's other components'"
+                 if loop._apps_of(target).several
+                 else "every other component's")
+        gate += f" (else {whose} own when it runs nothing)"
     try:
         on_spec = loop._is_spec_root(target.git_root)
     except Bailout:   # a slice folder git cannot place

@@ -407,6 +407,26 @@ def test_deliverys_gate_runs_it_on_what_was_written_there_since():
         assert d.r.ran == all_of("App", "client")
 
 
+def test_a_change_of_the_manifest_alone_runs_it_only_as_the_root_apps():
+    """Its command is that manifest's, whose changes are the root app's."""
+    for name, runs in (("client", True), ("web:client", False)):
+        def listing(cwd, name=name):
+            return {name if c == "client" else c: at
+                    for c, at in lists(cwd).items()}
+
+        with listed() as d, patched(kc_environment, load_project_dirs=listing):
+            d.r._elsewhere.clear()   # what `listed`'s own names gave
+            full_run(d)
+            d.r.ran.clear()
+            edit(d.app, ".kubecoder/project.yaml", "projects:\n")
+            assert d.deliver() is False and d.out(d.app)
+            assert (("App", name, "test") in d.r.ran) is runs, name
+            assert ("App", "app", "test") in d.r.ran
+            # a full test run takes no green across it
+            edit(d.app, ".kubecoder/project.yaml", "projects: \n")
+            assert ("App", name, "test") in full_run(d)
+
+
 def test_its_tests_run_whole_where_the_gate_selects():
     """App's paths say nothing of Client's: a selection by them is of none."""
     with listed() as d:

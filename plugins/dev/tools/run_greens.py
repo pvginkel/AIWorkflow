@@ -19,6 +19,7 @@ from gate_commands import GATE_OUTCOME_LABELS, ROOT_COMPONENT, gate_cmd_key, tou
 from kc_environment import MANIFEST_REL
 from loop_errors import Bailout
 from loop_git import behaviour_unchanged, every_changed_file, text_changes
+from repo_apps import ROOT_APP, app_of
 
 
 class RunGreens:
@@ -135,8 +136,9 @@ class RunGreens:
         `old` and `new` of `repo` — for a `test`, none but for text
         (`changed_files`), which it takes a green across in any
         component. Under a `root` that declares no tests, a file that is
-        root's alone is every component's for a `test`, as a phase gate there
-        has every component's for its own: nothing else would test it."""
+        root's alone is every other component's of the root app for a `test`,
+        as a phase gate there has theirs for its own: nothing else would test
+        it."""
         try:
             files = [name for name, kind
                      in every_changed_file(Path(repo), old, new)
@@ -160,16 +162,18 @@ class RunGreens:
         """Whether none of `files`, among those that differ between the trees
         `old` and `new` of `repo`, is `component`'s, as the phase gate maps
         a diff (`touched_components`, `[[component_paths]]` included). False
-        wherever the driver cannot tell whose a file is, so that a gate runs
-        what it cannot attribute: the repo's manifest, which holds every
-        component's commands; a file no component takes; a component whose
-        directory is not in the repo; a list kc cannot give. Given `roots`,
-        what is `root`'s is `component`'s too. `work_root` is where the tree
-        `new` is, when that is not the repo's own checkout."""
+        for a component whose directory is not in the repo, and where kc
+        cannot give the list. What no one component can be held to is the root
+        app's, so False too for each of its components, which are all there
+        are in a repo of one app: the repo's manifest, which holds the
+        commands; a file no component takes; and, given `roots`, what is
+        `root`'s. `work_root` is where the tree `new` is, when that is not the
+        repo's own checkout."""
         work = Path(work_root or repo)
         if not files:
             return True
-        if str(MANIFEST_REL) in files:
+        of_root = app_of(component) == ROOT_APP
+        if of_root and str(MANIFEST_REL) in files:
             return False
         try:
             components = kc_environment.load_project_dirs(work)
@@ -183,8 +187,8 @@ class RunGreens:
             components, work, "\n".join(files), "",
             owned=self._component_paths_owned("[gate]", work, components,
                                               old, new))
-        return not uncovered and component not in touched and not (
-            roots and ROOT_COMPONENT in touched)
+        return component not in touched and not (
+            of_root and (uncovered or (roots and ROOT_COMPONENT in touched)))
 
     def _earlier_green(self, root: Path, argv: list[str], tree: str | None,
                        work_root: Path | None = None,
@@ -215,7 +219,8 @@ class RunGreens:
         def own(component: str | None) -> dict | None:
             if component in away:
                 return self._green_elsewhere(root, component, verb,
-                                             away[component], work_root)
+                                             away[component], work_root,
+                                             tail)
             return self._green_of(root, component, verb, tree, work_root,
                                   tail)
         # the bare command ran the suites of another repo's files too
@@ -279,15 +284,17 @@ class RunGreens:
                 else None)
 
     def _green_elsewhere(self, root: Path, component: str, verb: str,
-                         repo: str | None, work_root: Path | None = None
-                         ) -> dict | None:
+                         repo: str | None, work_root: Path | None = None,
+                         tail: bool = False) -> dict | None:
         """`_green_of` for a component whose files `repo` holds (AIWF-337): its
         green stands on that repo's tree, whatever moved in `root`, which only
         lists it. RecipeImportServer's `client` stood on a green of its own
         while RecipeImportClient had moved a whole phase. It stands across a
         change of Markdown, or of Python comments and formatting, alone too,
         and across nothing else: which files are the component's is that repo's
-        to say. What it was held against is kept for `_note_greens`, which
+        to say. Its command is the manifest's of `root`, so a change to that
+        file is one for it; but at the tail (`tail`) one of the root app's
+        alone (`_not_in`). What it was held against is kept for `_note_greens`, which
         records the run that comes of this where that still stands."""
         here = str(Path(root).resolve())
         at = self._stands_elsewhere(root, repo, work_root)
@@ -296,7 +303,8 @@ class RunGreens:
             return None
         tree, manifest = at
         rows = [g for g in self._green_rows(here, component, verb)
-                if g.get("manifest") == manifest]
+                if g.get("manifest") == manifest
+                or (tail and app_of(component) != ROOT_APP)]
         name = Path(repo).name
         for g in rows:
             if g["tree"] == tree:

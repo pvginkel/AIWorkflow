@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gate_commands  # noqa: E402
-from testkit_gate import ARCH_YAML, dockerimages_components  # noqa: E402
+from testkit_gate import ARCH_YAML, apps_components, dockerimages_components  # noqa: E402
 
 
 def kubecoder_components(cwd):
@@ -57,6 +57,33 @@ def test_a_component_that_names_its_paths_owns_exactly_the_files_they_match():
         assert gate_commands.touched_components(
             components, repo, "README.md\n", "git-sync") \
             == (["architecture"], False)
+
+
+def test_a_file_in_an_apps_folder_is_that_apps_and_no_longer_roots():
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        components = {**apps_components(repo), "core:e2e-lint": repo}
+        # core has a component at the repo root now, so it has no folder
+        assert gate_commands.touched_components(
+            components, repo, "apps/core/libs/chat.py\n", "") == (
+                ["root", "core:e2e-lint"], False)
+        del components["core:e2e-lint"]
+        core = ["core:backend", "core:frontend"]
+        assert gate_commands.touched_components(
+            components, repo, "apps/core/libs/chat.py\n", "") == (core, False)
+        assert gate_commands.touched_components(
+            components, repo, "apps/core/libs/chat.py\n", "core:backend") \
+            == (["core:frontend"], False)
+        # beside a component that names it, which runs from the repo root
+        components["manual"] = repo
+        assert gate_commands.touched_components(
+            components, repo, "apps/core/libs/chat.py\n", "",
+            owned={"manual": {"apps/core/libs/chat.py"}}) == (
+                [*core, "manual"], False)
+        # what no app's folder holds goes where it went
+        assert gate_commands.touched_components(
+            components, repo, "apps/dependencies.toml\n", "") == (
+                ["root", "manual"], False)
 
 
 if __name__ == "__main__":

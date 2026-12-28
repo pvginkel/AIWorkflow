@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 from kc_environment import MANIFEST_REL
 from plugin_install import TOOLS_DIR
+from repo_apps import RepoApps
 
 # The full test run and the gates after it run all three verbs; the per-phase
 # gate runs test and lint (AIWF-105), and build breakage there surfaces at the
@@ -71,7 +72,8 @@ SPEC_CHECK_HINT = ("the plugin's spec check, `{argv}`, which lists every "
 
 # The component `Target: root` names, the repo as a whole to a plan's authors;
 # the test gate of a Target that is a repo's path; and that one's lint, which
-# is also the lint a `Target: root` falls back to where root declares none.
+# is also the lint a `Target: root` falls back to where root declares none and
+# the repo is one app.
 ROOT_COMPONENT = "root"
 REPO_GATE_ARGV = ["kc", "project", "test"]
 REPO_LINT_ARGV = ["kc", "project", "lint"]
@@ -144,10 +146,12 @@ def gate_entry_cmds(entry: dict) -> list[tuple[str, str]]:
     """A `gate_projects` entry's commands with their outcomes, in the order
     the gate ran them: the test (or the spec check), then the lint beside
     it — none on the spec check's entry, nor on one recorded before the
-    gate linted."""
+    gate linted — and then, on root's, its `lints`: those of the root app's
+    other components that the gate linted for root and did not test."""
     lint = entry.get("lint")
     return [(entry["cmd"], entry["outcome"]),
-            *([(lint["cmd"], lint["outcome"])] if lint else [])]
+            *((run["cmd"], run["outcome"])
+              for run in (*([lint] if lint else ()), *entry.get("lints", ())))]
 
 
 def spec_check_argv(base: str, work_root: Path) -> list[str]:
@@ -189,39 +193,28 @@ def touched_components(components: dict[str, Path], work_root: Path,
     """The components other than `target_name` that a `git diff
     --name-only` listing (`changed_names`, paths relative to `work_root`,
     the repo root) touches, in manifest order — and whether some file of it
-    goes to no component at all. A file a component deeper than the repo
-    root holds is the deepest such component's (several, where they share
-    that cwd). One none of them holds is root's, where `components` lists
-    it, and every component's whose cwd is the repo root — but for one that
-    names its paths (`owned`: such a component → the files of the listing
-    its `[[component_paths]]` globs match), which has exactly the files
-    those match, wherever they sit, beside any deeper component holding
-    them (AIWF-243)."""
-    work = Path(work_root).resolve()
+    goes to no component at all. A file below the repo root is the
+    component's whose directory holds it most deeply, or every component's
+    of the app whose folder does (`RepoApps.takers`). One that neither
+    holds is root's, where `components` lists it, and every component's
+    whose cwd is the repo root — but for one that names its paths (`owned`:
+    such a component → the files of the listing its `[[component_paths]]`
+    globs match), which has exactly the files those match, wherever they
+    sit, beside the components that take them by where they lie
+    (AIWF-243)."""
+    apps = RepoApps(components, work_root)
     owned = {component: {_diff_name(n) for n in names}
              for component, names in (owned or {}).items()
              if component in components}
-    dirs = {name: Path(cwd).resolve() for name, cwd in components.items()
-            if name != ROOT_COMPONENT}
-    deeper = {c: d for c, d in dirs.items()
-              if d != work and d.is_relative_to(work)}
-    catch_all = [c for c, d in dirs.items() if d == work and c not in owned]
-    if ROOT_COMPONENT in components:
-        catch_all.append(ROOT_COMPONENT)
+    catch_all = {c for c, cwd in apps.dirs.items() if c == ROOT_COMPONENT
+                 or (cwd == apps.root and c not in owned)}
     touched: set[str] = set()
     uncovered = False
     for line in changed_names.splitlines():
         name = _diff_name(line)
         if not name:
             continue
-        path = work / name
-        holders = [(len(d.parts), c) for c, d in deeper.items()
-                   if path.is_relative_to(d)]
-        if holders:
-            deepest = max(depth for depth, _ in holders)
-            gone_to = {c for depth, c in holders if depth == deepest}
-        else:
-            gone_to = set(catch_all)
+        gone_to = set(apps.takers(name) or catch_all)
         gone_to.update(c for c, names in owned.items() if name in names)
         uncovered = uncovered or not gone_to
         touched |= gone_to
