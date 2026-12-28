@@ -95,10 +95,13 @@ def _report_older(loop, root: Path, row: dict, cmd: str, why: str,
     headline = f"{name}'s {verb} is red without the fixes pass's commits too"
     if find_by_headline(loop.slice_dir, "defect", headline):
         return
+    before = ("did not run it, since it left that app out"
+              if loop._was_left_out(root, row["component"])
+              else "did not leave it red")
     loop._report(
         "defect", headline,
         f"`{cmd}` went red twice in {root.name} with the fixes in, {why}. The "
-        "slice's full test run did not leave it red.\n\n"
+        f"slice's full test run {before}.\n\n"
         f"- the run with the fixes: {row['log']}{more}",
         consequence=f"this {verb} goes red in any run, a phase's gate, a full "
                     "test run or CI, until it is fixed. The fixes went out "

@@ -40,6 +40,25 @@ def test_a_red_that_is_there_without_the_fixes_holds_nothing_up():
         assert f"asks: {entry['id']} — {entry['headline']}" in p.lines()
 
 
+def test_its_entry_says_what_the_full_test_run_made_of_it():
+    """That run did not leave it red, or never ran it, where it left the
+    component's app out."""
+    for left_out, said in (
+            ([], "The slice's full test run did not leave it red."),
+            (["core"], "The slice's full test run did not leave it red."),
+            (["root"], "The slice's full test run did not run it, since it "
+                       "left that app out.")):
+        with fixing(delivery_gates=[False] * 2, without=[False]) as p:
+            state = load_state(p.slice_dir)
+            state["gate_sweep"] = {"run": 1, "results": [], "left_out": [
+                {"repo": str(p.repos[APP]), "app": app, "components": []}
+                for app in left_out]}
+            (p.slice_dir / "state.json").write_text(json.dumps(state))
+            assert p.delivers() == {"B1": "landed"}
+            [entry] = p.entered()
+            assert said in flat(" ".join(entry["body"])), left_out
+
+
 def test_a_red_the_test_fixer_settles_goes_out_with_the_fixes():
     with fixing(delivery_gates=[False] * 2,
                 script=[fixer("clean", "in_slice", fixes())]) as p:
