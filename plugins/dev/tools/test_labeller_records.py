@@ -60,6 +60,22 @@ def test_the_groups_and_their_keys():
                                                                       "Renamed")]
 
 
+def test_a_slice_that_two_projects_list_is_in_the_first_ones_group_alone():
+    with data_folder() as data:
+        for slug in ("002_two", "003_three"):
+            build(data, slug, run=run_state([]))
+        write(data / "groups" / f"{SPEC}.toml", GROUPS + """
+[[project]]
+name = "Second"
+slices = ["002_two", "003_three"]
+""")
+        records, _ = load(data)
+        assert [(g["name"], g["slices"]) for g in records.groups()] == [
+            ("First", [f"{SPEC}/002_two", f"{SPEC}/001_one"]),
+            ("Second", [f"{SPEC}/003_three"])]
+        assert records.group_of(f"{SPEC}/002_two") == f"{SPEC}/001_one"
+
+
 def test_a_slice_pilot_ran_or_a_task_runner_ran_is_not_adopted():
     with data_folder() as data:
         records, _ = load(data)
