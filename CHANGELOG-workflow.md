@@ -4,6 +4,61 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2026-12-31 — After a merge, only the apps it touches are tested again (v0.11.3, AIWF-436)
+
+Where others had pushed after a slice's full test run, the driver made that run again before the push,
+over every app of the slice's and each that the new commits had changed. In PilotApp the largest app
+alone takes 16 to 25 minutes of it. A project can now say which libraries each of its apps uses. An app
+of the slice's then runs again only where the merge changed a file of its own or of such a library.
+
+**A project that says nothing has its tests run as before,** but for the fix under "Beside it".
+
+**What a project changes:** nothing, unless it wants this. Then it names a command in `.aiworkflowrc`,
+once this version is installed, since an older one refuses a key that it doesn't know:
+
+```toml
+[apps]
+libraries = "python3 scripts/app-libraries.py"
+```
+
+- **The command prints the folders and files that each app uses outside its own,** as
+  `project-contract.md` § The libraries an app uses has it. Preflight's `run` profile runs it, and
+  refuses one that gives no answer.
+- **It lists libraries, and no app that a test suite only runs.** A break that comes from such an app
+  shows in the build of the push. The operator ruled so, and `docs/settled-rulings.md` has it.
+- **A procedure doc that orders tests of its own after a rebase** is followed as before. So one that
+  orders the whole gate there keeps an acceptance session from saving anything.
+
+**In a repository whose project says it** (`run-tail.md` § Full test run):
+
+- **An app that the merge doesn't touch isn't run again, and nothing takes it for green on the merged
+  tree.** The log, the slice review and Acceptance have it as not tested there, with the run and the
+  commit that its results are of, and `state.json`'s `gate_sweep` has it under `kept`. What the slice
+  itself changed of it since is run by the gate before the push.
+- **An app that the full test run left out stays out where only origin changed it,** at the later gates
+  and in the fixes pass too. It ran whole there before.
+- **Where the driver can't tell, all runs that ran before,** and the log says why: the command gives no
+  answer, or origin's commits can't be told from the slice's.
+
+**An acceptance session that rebases and pushes itself goes by the same rule.** Its dispatch has a
+command for each repository, `rebase_gate.py`, which names what to test again and which of the slice's
+apps are spared. The session still runs the tests itself, and its hand-back names each spared app as not
+tested on what it pushed. This replaces the scope that AIWF-262 gave that gate (v0.10.116), every
+component whose files the rebase changed, and nothing else of that ruling. Without the key the command
+names those components.
+
+**A run that is under way goes by the new rule** once its project has the key. In one that began before
+0.11.2 the driver spares no app.
+
+**The labeller is 1.3.1,** for the description of one outcome alone: `left_out` is also that of a gate or
+a full test run whose apps all stayed as an earlier run had them. The labels already given stand.
+
+**Beside it:** a gate after the full test run knows a changed file with an accent in its name for the
+component that names it in `[[component_paths]]`. That component's old green was taken before.
+
+**Not yet read:** PilotApp's first merges on it, once it names its command. Whole runs of the driver went
+through it on a made-up repository, and the suites keep them.
+
 ## 2026-12-28 — In a repository with several apps, a slice's full test run is of the apps it changed (v0.11.2, AIWF-431)
 
 PilotApp holds several apps by now, their components named `<app>:<part>`, as `core:backend`. The

@@ -260,7 +260,8 @@ run's record.
     them, the `tests` that run listed or its runner named, null for none, the `logs` of the three runs, and
     each only where it holds `flaky`, the list of each run with the commits, for a red no test had in both,
     `noted`, for one the full test run noted, `left_out`, for one in an app that run left out, and `moved`,
-    the repos that stood elsewhere than that run had them.
+    the repos that stood elsewhere than that run had them, or, in an app that a merge left as it was, than
+    the last run of it did.
 - `doc_phase`: the doc phase's run, the first or the one a later merge owed.
   - its number as `run`; its `stage`, `writer`, `landing` or `done`; its `session`; the `phases` it was
     handed; `rounds`, how many of `base_dispatches` it and the runs before it were handed the commits of;

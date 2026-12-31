@@ -133,6 +133,8 @@ else: its methods are those of the classes it inherits, each in a module of its 
 - `refactor_split.py` — the section of such a phase in the plan
 - `run_sweep.py` — the full test run and its record
 - `run_sweep_apps.py` — which apps it is of, in a repo with several
+- `run_sweep_merge.py` — which of them origin's commits have it run again, where the project says what
+  its apps use, and which stay as an earlier run had them
 - `run_left_out.py` — an app it left out, at the gates after it: whether it still is, and that nothing
   takes it for green
 - `run_sweep_owed.py` — whether it has to be made, or made again, where and why
@@ -201,6 +203,9 @@ else: its methods are those of the classes it inherits, each in a module of its 
 - `run_acceptance.py` — an acceptance round and what its answer comes to
 - `run_criteria.py` — the check on its verdicts
 - `run_push_check.py` — the check on the pushes, where its session makes them
+- `run_rebase_gate.py` — what that session is told of the gate it owes after a rebase of its own
+- `rebase_gate.py` — the command that names that gate: what is tested again, and which of the slice's
+  apps are spared
 
 **The fixes pass**, which makes what the operator ruled `fix now`:
 
@@ -222,7 +227,7 @@ else: its methods are those of the classes it inherits, each in a module of its 
 
 **What several steps ask about commits and repos:**
 
-- `slice_commits.py` — whose a commit is, and which push took it out
+- `slice_commits.py` — whose a commit is, which push took it out, and what origin brought
 - `named_commits.py` — the commits that a session names outside its phase's branch
 - `held_elsewhere.py` — a component whose files another repo holds
 - `history_rewrite.py` — the record moved onto commits that somebody rewrote
@@ -277,6 +282,8 @@ else: its methods are those of the classes it inherits, each in a module of its 
 - `kc_session.py` — one headless `kc` session: its flags, its environment, its turn
 - `kc_environment.py` — the components, checkouts, tools and services `kc` says there are
 - `repo_apps.py` — the apps of a repo, by its components' names and folders, and whose a file is
+- `app_changes.py` — which apps a change touches, by their own files and by the libraries that the
+  project says they use
 - `plugin_install.py` — the plugin that runs and the one installed, held together
 - `run_records.py` — a slice's run records in the plugin's data folder
 - `spec_repo_push.py` — the push of the spec repo, and who may make it

@@ -82,6 +82,17 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   tests run. Where changed libraries break too many apps in the build, the ruling turns, and the
   full test run takes in the apps that use the library: "if we find that it causes too many issues,
   like too much breakage because we didn't test the users of the library, we'll change direction."
+- **After a merge, an app of the slice's is tested again only where the merge changed a file of its own or
+  of a library it uses** (2026-12-31): "Can you make sure that a change in one app (component group
+  really) doesn't require a full re-test if the merge pulled in changes of unrelated other component
+  groups? I.e. not in the dependency tree?" A library counts for what a merge brings, and not for what
+  the slice itself changes, which is the ruling above. **An app that a test suite only runs is no part
+  of that tree** ("Libraries alone"), as in PilotApp's build, though the suites of its largest app run
+  a real Core. The price was put with the ask: a break between the two shows in the build of the push,
+  and in an app that the plan names and the slice didn't change, the next time its tests run. **A
+  session that merges by hand goes by the same rule** ("Agree"), and not by every component that its
+  rebase touched. It runs the tests itself on what it pushes, and never goes by a sub-agent's word that
+  they are green, since a push on such a word once cost a red build.
 - **A component's name says its app, `<app>:<part>`, and its `cwd` where it is** (2026-12-27). No
   setting stands beside it: "What I do think could work is that we create a naming scheme that AI
   workflow understands. … And then depend on the cwd for the real folder. The : is not ideal, but

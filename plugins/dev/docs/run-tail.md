@@ -81,7 +81,8 @@ suites run whole again, they ran some five times a slice. It is made again only
 
 - after something was done about a red in it: a fix is in the tree, or its red phase has merged;
 - once a repo of the run has moved, where nothing in it ran: that is unverified, and proves nothing;
-- where the `gate` ruling that waived one of its rows was withdrawn;
+- where the `gate` ruling that waived one of its rows was withdrawn, or where no ruling covers a red
+  any more in an app that a merge left as it was (below);
 - where the plan names an app by now that it left out, before the push at the latest;
 - before the push, in each repo that origin's commits came into since: taken by the driver or merged
   in a phase's branch, in a shared repo and in one the run never covered too; or by a hand that
@@ -90,7 +91,7 @@ suites run whole again, they ran some five times a slice. It is made again only
   the gate before the push would put it to the operator. The take is on record before the base
   moves, so that no stop loses it. No review waits for that run;
 - after the wrap-up, where its gate met a red of the base's and a repo has moved since, or in an app
-  that the run left out (§ Wrap-up).
+  that the run left out or that a merge left as it was (§ Wrap-up).
 
 In the last three it runs in those repos alone. Any other keeps its rows, the commit they are of and
 its greens (`since`), as a green on an unchanged tree stands whatever a sibling holds: PilotDeploy's
@@ -163,7 +164,7 @@ differs from the phase gate:
   test may pass alone and go red in the suite every time, from what runs beside it, and a noted red
   lets the run go on, so that a pass of the tests alone would let it go on with the suite never
   green on the tree. The same where the list was no use, and one that times out is the outcome and
-  no bail. Until AIWF-314 the rerun was always the whole suite: 14 of them took PilotApp 121
+  no bail. The rerun was once always the whole suite: 14 of them took PilotApp 121
   minutes. Where both whole runs left a list, the mark and the test-fixer's dispatch say which of
   the first run's tests were red again and which are new. Only a test red in both and green alone is
   said to pass alone and fail in the suite.
@@ -175,7 +176,7 @@ differs from the phase gate:
 
 A lint, a build and a red that a container's death explains are not run again.
 
-**A red `test` row in a repo whose phase gates select goes on record** (`selection_reds`, AIWF-318):
+**A red `test` row in a repo whose phase gates select goes on record** (`selection_reds`):
 what the choice to select is judged by ([project-contract.md](project-contract.md)).
 
 ## A red full test run
@@ -275,7 +276,7 @@ commit its red was on ([runner-state.md](runner-state.md) § Resume and crash re
 ## Slice review
 
 One fresh **code-reviewer** reads every merged phase that no review has read, the first time the
-whole slice (AIWF-290). A phase is the unit the driver gates, merges and would roll back, and the
+whole slice. A phase is the unit the driver gates, merges and would roll back, and the
 review reads the finished work once, as the reviewer of a pull request does. **It starts on a full
 test run that holds no red.** Round 2 and later start on the fix phases' own gates. Where that run
 ran nothing the slice is unverified, and the review is told so.
@@ -297,7 +298,7 @@ the phases under review:
   those its writer's verdict reports (`commits`), and those its `Review: <file>` gained since the
   phase began ([plan-template.md](plan-template.md)). RecipeImportServer slice 004's P3 targeted the
   backend and moved a golden card in the spec repo, which can turn a suite green by itself, and no
-  file of the review's said so (AIWF-342). In a shared repo and the spec repo, where other sessions
+  file of the review's said so. In a shared repo and the spec repo, where other sessions
   commit, the writer's word is all that credits a commit. In every other repo of the run the driver
   finds what the verdicts leave out ([run-delivery.md](run-delivery.md) § Delivery, *Whose a commit
   is*), and the section says that no verdict names it. One the driver cannot diff is a row that says
@@ -309,8 +310,8 @@ the phases under review:
   wrap-up's are none of them, since what it fixes has no reviewer
   ([close-out.md](close-out.md#the-wrap-up)).
 - **The full test run's report as fact**: a green row is not run again, a noted one is no finding,
-  and an app that was left out, and a repo whose base moved since or that the run did not cover, is
-  named.
+  and an app that was left out or that a merge left as it was, and a repo whose base moved since or
+  that the run did not cover, is named.
 
 **Every diff the driver hands an agent is redacted.** Each line inside a Secret's `data:` or
 `stringData:` is a stub, `[Secret <name>: N data lines]` (`tools/redact_secrets.py`): slice 050's
@@ -331,7 +332,7 @@ verdict's findings, with no session asked. A review starts a **cycle** at round 
 | any | a `critical` verdict is the operator's question; so are, from round 2, findings the driver cannot read |
 
 **A Major or a Blocker on the anchor `failing-test` or `coverage-gap` counts as tagged blocking,
-whatever its tag** (AIWF-315), at every round and under a `signoff` too, unless its category is
+whatever its tag**, at every round and under a `signoff` too, unless its category is
 `comment-prose`: comment wording drives no round. Those two anchors name a failing test and a
 criterion the diff leaves uncovered. `contradiction` does not say whether it names a criterion or a
 line of the plan, so the reviewer's tag stands there. PilotApp slice 094's reviewer anchored a Major
@@ -398,7 +399,7 @@ code repo the slice touched, but one the plan holds and one sessions share, whic
 change. In the spec repo it commits on the branch checked out there, as every agent does. Its
 dispatch names per repo the files the slice changed (in `wrap_up_files.txt` where they are more than
 forty) and the checks for its own fixes. It is handed no diff, and reads one through the redactor.
-It runs no suite: the driver's gate behind it does (AIWF-313). In PilotApp's slices 075 to 094 the
+It runs no suite: the driver's gate behind it does. In PilotApp's slices 075 to 094 the
 session ran a component's whole gate in all 13 wrap-ups that changed code, 13 to 21 minutes each,
 then the driver ran the suites again, and neither of its two reds was a fix's.
 
@@ -411,7 +412,7 @@ slice's push carries it.
 tree, and green there it goes on: PilotApp slice 031's gate went red on one test of 497, a timeout,
 and that one sample dropped five fixes. Red twice, the same command runs on the base without the
 wrap-up's commits. That run is always made: slice 084's wrap-up was left out over two flakes held
-against a green from hours before, with two verified fixes in it (AIWF-335).
+against a green from hours before, with two verified fixes in it.
 
 | What the runs show | Whose the red is |
 |---|---|
@@ -431,8 +432,9 @@ settled: the gate goes on to the commands behind it.
   defect with a card request.
 - A red of the base's **once a repo has moved** since, or in one that run never covered, was perhaps
   made by a phase that merged after it, a fix phase that breaks a build no phase gate runs. One in
-  an app that the run left out nobody has run at all. So the full test run is made again before the
-  docs, in that repo and those that moved, and its red goes the way of any (§ A red full test run).
+  an app that the run left out nobody has run at all, and one in an app that a merge left as it was
+  nobody has run on the merged tree. So the full test run is made again before the docs, in that
+  repo and those that moved, and its red goes the way of any (§ A red full test run).
   The wrap-up does not run again. A command green there was a flake after all, and is entered as
   one.
 
@@ -489,21 +491,21 @@ disk, `<slice>/doc_phase/<repo>.diff`, in a folder that ignores itself. A diff p
 output limit round-trips through a persisted file, so it is read by path. Each file has
 
 - a section per merged phase over its landed range, never to HEAD, which is the doc branch;
-- the commits a phase made outside its Target, the slice review's set (AIWF-67: slice 057's two
+- the commits a phase made outside its Target, the slice review's set (slice 057's two
   runbook corrections were in no section);
 - and, closing it, the slice's own commits after its phases: the test-fixer's, an acceptance round's
-  and the wrap-up's, each with the role that made it (AIWF-260: PilotApp slice 066's tail reworded a
+  and the wrap-up's, each with the role that made it (PilotApp slice 066's tail reworded a
   schema, and the writer found it only by `git log`).
 
-A role is credited with the commits it reports and with no other, never by a range or a time window
-(AIWF-285). In the spec tree other sessions commit: slice 072's rounds were credited with two design
+A role is credited with the commits it reports and with no other, never by a range or a time window.
+In the spec tree other sessions commit: slice 072's rounds were credited with two design
 records of Pilot's, and slice 069's round rebased the base, which broke its range and left two fixes
 in no section. What is missing from the files is named in the dispatch, with why. They are redacted
 as the review's are (§ Slice review).
 
 A doc edit in the spec repo is checked by the writer itself, with the spec check over the files it
 changed there: that tree holds other runs' files, and a check over all of it never came back clean
-during a run (AIWF-249, AnsibleSpecs slices 066, 071 and 073).
+during a run (AnsibleSpecs slices 066, 071 and 073).
 
 **Its landing is local.** The driver fast-forwards the base to the branch: no gate, no push and no
 lease of its own, since Delivery's gate and push carry the docs. A base that moved while the run
@@ -558,7 +560,7 @@ before the merge, and a gate that ran nothing beside them says `left out`. What 
 run that left it so is a change to the gate as any.
 
 **A project can have them run a selection of its tests** (`[doc_gate] selection`, off by default,
-AIWF-345, [project-contract.md](project-contract.md) § A selection at the gates after the full test
+[project-contract.md](project-contract.md) § A selection at the gates after the full test
 run), apart from the phase gates' switch and read from the gated repo's own tree. The full test run,
 and the wrap-up's gate in another repo than the primary, keep the full suites.
 

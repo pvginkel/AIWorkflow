@@ -48,6 +48,9 @@ In a repository with several apps, name each component `<app>:<part>`, as in `sh
 test run is then of the apps it changed and of those its plan names. A repository with no colon in its
 names is one app, and every component of it runs
 ([`project-contract.md`](../plugins/dev/docs/project-contract.md#several-apps-in-one-repository-optional)).
+`[apps] libraries` in `.aiworkflowrc` names a command that prints which libraries each app uses. With it,
+what others push while a slice runs has only those of the slice's apps tested again that it touches
+([§ The libraries an app uses](../plugins/dev/docs/project-contract.md#the-libraries-an-app-uses)).
 
 ### 2b. `.aiworkflowrc` (root of the target repo)
 

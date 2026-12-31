@@ -192,6 +192,8 @@ full test run is made before the slice review and routed until it holds no red. 
 rides the review's and Acceptance's dispatches as deterministic fact: what is written after it passes
 a gate over what changed. In a repository with several apps it is of whole apps, those that the slice
 changed and those that its plan names, and the others are on its record as left out, never as green.
+Made again for what a merge brought, it is of those apps of the slice's alone that the merge touches,
+where the project says which libraries its apps use. The rest is told as not tested on the merged tree.
 A red's road is a table (`red_run.py`), with the test-fixer's measurement as its one judgment.
 *Origin:* slice 152 reached the completion consult with a known-red manual build "owed to the doc
 phase"; the consult answered `complete`, the test phase pushed, and CI failed a build the tree could
@@ -205,6 +207,8 @@ commit had the suites run whole again, some five times a slice, and a consult ru
 (**measured**, PilotApp's 78 slices; [`improvements.md`](improvements.md) § 9). That it leaves out
 an app is v0.11.2's (**ruled**): what a slice can break beyond the apps it changes is named in its
 plan, since a rule that runs every app for it would soon have "all tests running regularly" again.
+That a merge has no unrelated app tested again is v0.11.3's (**ruled**). A break between two apps that
+this misses is left to the build of the push.
 *Stated in:* `run-phase.md` § The per-phase round, `run-tail.md` § Full test run, § A red full test
 run and § The gates after the full test run.
 

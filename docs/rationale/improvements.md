@@ -958,3 +958,26 @@ a change isn't backwards compatible, and why the ruling turns if changed librari
 apps in the build.
 
 **Readout.** Not yet read. Whole runs of the driver have gone through it on a made-up repository.
+
+### After a merge, only the apps it touches are tested again (v0.11.3)
+
+**Incident.** None: the operator asked for it once PilotApp had several apps. Commits of others that
+came in after the full test run had every app of the slice's run again, and each that they changed.
+
+**Evidence.** The largest app takes 16 to 25 minutes of a full test run in PilotApp's slices 109 to 117,
+and Core one to three (**measured**). In the 15 slices with a record since the driver takes origin in
+there, it never had to make the run again over PilotApp for that. Two left the merge to a session, over
+a conflict. Every slice from 109 to 118 changed that largest app, so the saving comes with slices on
+different apps.
+
+**Change.** A project says by a command which libraries each app uses. After a merge the slice's apps
+run again where it changed a file of theirs or of such a library, and the others are told as not tested
+on the merged tree. A session that rebases and pushes itself goes by the same code
+([`run-tail.md`](../../plugins/dev/docs/run-tail.md) § Full test run,
+[`run-delivery.md`](../../plugins/dev/docs/run-delivery.md) § Delivery). **Ruled** on 2026-12-31; the
+words are in [`settled-rulings.md`](../settled-rulings.md).
+
+**What it gives up.** A break that comes from an app which a suite only runs shows in the build of the
+push and not before it.
+
+**Readout.** Not yet read. Whole runs of the driver have gone through it on a made-up repository.
