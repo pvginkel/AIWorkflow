@@ -310,6 +310,24 @@ def test_a_whole_run_whose_session_delivers_has_it_gate_what_came_in_touched():
             assert "core in full test run r1" in prompt
 
 
+def test_what_a_session_pushed_last_is_in_the_base_as_the_run_left_it():
+    """No step of the driver's comes behind it, and what goes out of the checkout
+    from there on is somebody else's."""
+    with trial() as t:
+        t.plan(phases=[phase_section("1", "The API", "core:backend")])
+        plan = t.slice_dir / "plan.md"
+        plan.write_text(plan.read_text().replace("## Phases\n", BY_HAND))
+
+        def delivers(loop):
+            t.commit("apps/projects/late.py")
+            sh(t.repo, "push", "-q", "origin", "main")
+        assert t.starts([
+            (*V["exec_done"], t.writes(API)), V["review_signoff"],
+            V["doc_done"], (*V["test_clean"], delivers)]) == 0, t.log[-3000:]
+        assert load_state(t.slice_dir)["base_left"][str(t.repo)] == sh(
+            t.repo, "rev-parse", "main")
+
+
 def test_a_session_behind_the_drivers_delivery_is_told_of_no_rebase():
     with trial(says()) as t:
         t.runs("core:backend", t.writes(API))

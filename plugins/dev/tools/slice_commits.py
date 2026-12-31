@@ -291,7 +291,7 @@ def brought(loop, root: Path, was: str, now: str) -> list[tuple[str, str]]:
     and `now`, whoever took it in, as pairs of commits that differ by it, the
     oldest first: what others made. What of the slice's is on origin by then is
     not among it, by the run's record and, where no other session works in the
-    checkout, by what was pushed out of that. Empty where the run has no base
+    checkout, by what the run pushed out of that. Empty where the run has no base
     there, or that none on origin. ValueError where git cannot say, and where
     one merge on origin holds commits of both."""
     here = Path(root).resolve()
@@ -324,9 +324,30 @@ def _known(loop, root: Path, base: str, was: str, among: list[str]
         if Path(key).resolve() == Path(root).resolve()
         for sha, _ in info["commits"])
     ours = same(loop, root, its, among)
-    if not loop._is_shared(root):
-        ours |= sent(loop, root, base, since=was).intersection(among)
-    return ours
+    return ours if loop._is_shared(root) else ours | _went_out(
+        loop, root, base, was, set(among) - ours)
+
+
+def _went_out(loop, root: Path, base: str, was: str, among: set[str]
+              ) -> set[str]:
+    """Those of the commits `among`, on no record of the slice's, that are its
+    own by having been pushed out of this checkout since `was`. While the run
+    works nobody else pushes from here. Once it is over the next slice does, so
+    in the fixes pass they are those that the base held as the run left it
+    (`base_left`), and those that Delivery's rounds pushed, an earlier pass's
+    among them. A record without `base_left` tells none of it apart."""
+    pushed = sent(loop, root, base, since=was) & among
+    here = Path(root).resolve()
+    left = next((sha for key, sha in (loop.state.get("base_left") or {}).items()
+                 if Path(key).resolve() == here), None)
+    if not pushed or left is None or loop._pass_repos is None:
+        return pushed
+    held = set(loop.git("rev-list", left, f"^{was}", root=root).split())
+    for rnd in (loop.state.get("delivery") or {}).get("rounds") or ():
+        for row in rnd["pushes"]:
+            if row["pushed"] and Path(row["repo"]).resolve() == here:
+                held.update(carried(loop, root, Push(row["from"], row["commit"])))
+    return same(loop, root, held, pushed)
 
 
 def _others(loop, root: Path, was: str, fork: str, ours: set[str]

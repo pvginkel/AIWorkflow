@@ -84,8 +84,9 @@ run's record.
   ([runner-state.md](runner-state.md) § What came in over a stop) is not in it.
 - `base_left`: per repo of the run's that no other session shares, the commit its base stood at as the run
   last had it in hand: as it came to work there, as a phase's or the wrap-up's commits landed, as the
-  driver rebased it onto origin, and once a resume had looked. After a kill a rewrite of the base is told
-  by it.
+  driver rebased it onto origin, once a resume had looked, and as the run ended. After a kill a rewrite of
+  the base is told by it, and in the fixes pass the slice's commits from what was pushed out of that
+  checkout since the run. Without it all of that counts as the slice's there.
 - `spec_unpushed`: there while the spec repo's branch holds commits that the driver could not push, or was
   not permitted to: `tip`, `ahead`, null with no upstream, `environment`, `since` and `error`. `status`
   prints it.

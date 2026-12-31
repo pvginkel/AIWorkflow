@@ -430,6 +430,19 @@ def test_the_slices_own_commits_on_origin_are_nothing_that_it_brought():
         assert w.kept() == {"core": 1} and a.left_out() == {"repo": ["docs"]}
 
 
+def test_a_push_out_of_the_checkout_is_the_slices_until_the_run_is_over():
+    with world() as (w, a):
+        w.ran([API])
+        was = w.head()
+        slice_commits.leave_base(a.r, a.repo)
+        a.commit("docs/new.md", subject="on no record")
+        w.push()
+        assert slice_commits.brought(a.r, a.repo, was, w.head()) == []
+        a.r._pass_repos = {}
+        assert slice_commits.brought(a.r, a.repo, was, w.head()) == [
+            (was, w.head())]
+
+
 def test_a_merge_that_brings_both_is_told_apart_or_not_at_all():
     """In a repo that sessions share, the driver's own merge brings origin's.
     One of somebody else's that holds the slice's too tells nothing."""
@@ -609,6 +622,55 @@ def test_the_fixes_pass_tells_the_slices_change_from_origins():
         ran, row = a.gate()
         assert ran == of("root", "pilot-ui", "projects:backend")
         assert row["left_out"] == ["docs"]
+
+
+def test_the_fixes_pass_takes_what_went_out_after_the_run_for_others():
+    """The next slice works in the same checkout and is pushed out of it. What
+    it changed is no more this slice's than a push from another clone is. What
+    the run left in its base is, on whatever commit it went out, and so is what
+    an earlier pass pushed."""
+    path = "apps/projects/new.py"
+
+    def elsewhere(w, a):
+        w.theirs(path)
+
+    def next_slice(w, a):
+        a.commit(path, subject="the next slice's")
+        w.push()
+
+    def by_hand(w, a):
+        sh(w.far[str(a.repo)], "pull", "-q")
+        pushed(w.far[str(a.repo)], "docs/theirs.md", "theirs\n")
+        sh(a.repo, "pull", "-q", "--rebase")
+        w.push()
+
+    def earlier_pass(w, a):
+        was, now = w.head(), a.commit(path, subject="B2: fixed before")
+        w.push()
+        a.r.state["delivery"] = {"rounds": [{"pass": "fixes", "pushes": [
+            {"repo": str(a.repo), "from": was, "commit": now,
+             "pushed": True}]}]}
+
+    for after, before, runs in (
+            (elsewhere, (), False), (next_slice, (), False),
+            (by_hand, (path,), True), (earlier_pass, (), True)):
+        with world() as (w, a):
+            w.ran([API])
+            w.push()
+            if before:
+                a.commit(*before, subject="on no record")
+            slice_commits.leave_base(a.r, a.repo)       # as the run ends
+            after(w, a)
+            sh(a.repo, "checkout", "-qb", "phase/074-fixes")
+            fix = a.commit("libs/pilot-ui/button.ts", subject="B1: the fix")
+            a.r._pass_repos = {str(a.repo): {
+                "base": "main", "branch": "phase/074-fixes", "commits": [
+                    [fix, "B1"]], "without": sh(a.repo, "rev-parse", "HEAD^")}}
+            ran, row = a.gate()
+            assert ran == of("root", "pilot-ui", *(
+                ["projects:backend"] if runs else [])), after.__name__
+            assert row["left_out"] == [
+                *([] if runs else ["projects"]), "docs"], after.__name__
 
 
 def test_a_red_the_wrap_ups_gate_meets_in_a_spared_app_is_on_a_moved_tree():

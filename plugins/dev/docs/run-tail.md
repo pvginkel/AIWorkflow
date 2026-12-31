@@ -540,8 +540,9 @@ whole. Delivery's gates are counted over every repo, `delivery_gate_r<N>.log`.
 left out on (`run_left_out.py`). The gate's log and its history row name it.
 
 - What origin brought is no such change where the project says which libraries its apps use, above all in
-  the fixes pass, which takes origin in and makes no full test run. Where nobody can tell what origin
-  brought or what the apps use, it is one, and the log says why.
+  the fixes pass, which takes origin in and makes no full test run. There it includes what another slice
+  pushed out of the same checkout once the run was over. Where nobody can tell what origin brought or what
+  the apps use, it is one, and the log says why.
 - After any other change of it, one of text alone among them, every component of it runs, but for what a gate
   had green since. None has a green from before: the full test run took none for it.
 - Nothing takes it for green: no bare command from its components, no selection as the green it counts

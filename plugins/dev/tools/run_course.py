@@ -27,6 +27,7 @@ import owed
 import push_ask
 import put_aside
 import run_tail
+import slice_commits
 from close_out_store import ReportError
 from close_out_worklist import counts_line, entry_counts
 from detached_run import _exit_status
@@ -338,6 +339,9 @@ class RunCourse:
         self.state["run_phase"] = "done"
         self.state["in_flight"] = None      # one no round was left to take up
         self._save_state()
+        for root, base in self._touched_roots():
+            # what the next slice puts there is not this one's
+            slice_commits.leave_base(self, root, base)
         self._stand_as_left()
         self._progress_done()
         # One the run had no use for, as the docs of a project that switched
