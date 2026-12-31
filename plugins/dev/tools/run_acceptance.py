@@ -117,11 +117,11 @@ class RunAcceptance:
     def _test_prompt(self, r: int, verdict_path: Path) -> str:
         """Acceptance round `r`'s dispatch, one of three. Where the session
         pushes the slice, it is told of its pushes: what of origin is in, what
-        the plan holds, the check behind them. Where the driver delivered, or
-        the project pushes nothing, it is told so, and that no push and no
-        rebase is its own. Where the
-        project has `test_phase` off, it has no procedure doc and touches no
-        stage either."""
+        it gates after a rebase, what the plan holds, the check behind them.
+        Where the driver delivered, or the project pushes nothing, it is told
+        so, and that no push and no rebase is its own. Where the project has
+        `test_phase` off, it has no procedure doc and touches no stage
+        either."""
         strategy = self.cfg.test_strategy if self.cfg.test_phase else None
         pushes = (bool(strategy) and not delivery_rounds.by_driver(self)
                   and self._push_on())
@@ -146,6 +146,7 @@ class RunAcceptance:
             starts_line=self._starts_line(),
             met_block=owed.met(self) if r >= 2 else "",
             origin_line=self._test_origin_line(r) if pushes else "",
+            rebase_block=self._rebase_gate_block() if pushes else "",
             hold_block=self._hold_block() if pushes else "",
             push_line=(PUSH_CHECK_LINE.format(cap=PUSH_NUDGE_CAP)
                        if pushes else ""),
@@ -153,7 +154,7 @@ class RunAcceptance:
             rulings_block=self._rulings_block(pushes),
             sweep_block=self._sweep_block(
                 self.state["gate_sweep"], SWEEP_STANCE_TEST_GREEN if pushes
-                else SWEEP_STANCE_REVIEW_GREEN),
+                else SWEEP_STANCE_REVIEW_GREEN, pushes),
             generation_bar=self._generation_bar(pushes),
             philosophy_line=self._philosophy_line(),
             verdict_path=verdict_path)

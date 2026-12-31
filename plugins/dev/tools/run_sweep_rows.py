@@ -28,6 +28,7 @@ from sweep_prompts import (
     SWEEP_LEFT_OUT_NOTE,
     SWEEP_MOVED_LINE,
     SWEEP_NOTED_NOTE,
+    SWEEP_REBASE_NOTE,
     SWEEP_RULINGS_NOTE,
     SWEEP_STANCE_KEPT,
     SWEEP_STANCE_LEFT_OUT,
@@ -125,7 +126,8 @@ class RunSweepRows:
         return (f"{Path(row['repo']).name}/{row['component']} {row['verb']}"
                 + (f" ({mark})" if mark else ""))
 
-    def _sweep_block(self, sweep: dict, green_stance: str) -> str:
+    def _sweep_block(self, sweep: dict, green_stance: str,
+                     pushes: bool = False) -> str:
         """The report as a dispatch carries it — every row with its log
         path, the repos whose base moved since (SWEEP_MOVED_LINE), then the
         stance the caller's dispatch takes on it. A sweep with no green row
@@ -133,7 +135,8 @@ class RunSweepRows:
         it left every app out, or as an earlier run had it. No dispatch is
         handed a red row that no ruling covers and nobody noted: the review and
         Acceptance both wait until the full test run holds none
-        (red_run.py)."""
+        (red_run.py). `pushes`, where the session it is for makes the slice's
+        pushes, and so may rebase."""
         left_out, kept = sweep.get("left_out"), sweep.get("kept") or []
         if not sweep["results"] and not left_out and not kept:
             return SWEEP_BLOCK.format(rows="- (nothing ran)", moved="",
@@ -150,6 +153,8 @@ class RunSweepRows:
             stance += "\n\n" + SWEEP_LEFT_OUT_NOTE
         if kept:
             stance += "\n\n" + SWEEP_KEPT_NOTE
+        if pushes and (left_out or kept):
+            stance += "\n\n" + SWEEP_REBASE_NOTE
         for o, ruling in (each for rows in (ruled, *its) for each in rows):
             if ruling is not None and o in ("waived", "accepted"):
                 self._report_ruling(ruling, "sweep")

@@ -540,8 +540,10 @@ wherever they sit, beside the components that hold them, and leaves the root cat
 each app uses. By its answer the plugin tells which apps a change touches: each that has a file of it,
 and each that uses a library that has one. After a merge the full test run is then made again for those
 apps of the slice's alone, and the others are named as not tested on the merged tree
-([run-tail.md](run-tail.md) § Full test run). With no such key the plugin knows of no app that uses
-another's files, and tests every app of the slice's again, with each that the merge changed.
+([run-tail.md](run-tail.md) § Full test run). An acceptance session that rebases and pushes itself tests
+the same ones ([run-delivery.md](run-delivery.md) § Delivery, *Where the acceptance session delivers*).
+With no such key the plugin knows of no app that uses another's files. The driver then tests every app of
+the slice's again, with each that the merge changed, and the session each component that it changed.
 
 It runs with `sh -c` from the repository's root, on the tree that is checked out there, and prints one
 JSON object: each app by its name, the root app as `root`, with a list of the folders and files that it
@@ -575,8 +577,9 @@ uses outside its own, relative to that root.
 - names a path outside the repository, or one of which git tracks no file. A misspelled folder would
   otherwise leave an app untested with nobody told.
 
-**Without an answer no app is spared**: all runs that would run with no such key, and the log says why
-there is none.
+**Without an answer no app is spared.** The driver runs all that would run with no such key, and the log
+says why there is none. A session tests every app of the slice's, and beside them each component that the
+merge changed.
 
 **The command is asked on a tree fresh from a merge**, and while other runs may wait for the dev
 instance. So it takes a second or two, changes nothing, and needs nothing that `kc project setup` would

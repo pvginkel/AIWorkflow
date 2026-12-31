@@ -183,7 +183,8 @@ def test_a_session_behind_the_drivers_delivery_is_told_of_no_push_of_its_own():
     there starts another delivery. A session that pushes is told as before."""
     mine = ("Pushing is this phase's, production included",
             "Pushing and rolling dev for this slice's verification",
-            "that push is this phase's", "after a rebase still applies",
+            "that push is this phase's", "After a rebase of yours the push",
+            "A rebase produces a tree nothing has run against",
             "Fix it in this session")
     theirs = ("What your procedure doc has you do on dev for this slice's "
               "verification is pre-authorized",

@@ -149,7 +149,7 @@ def touched(apps: RepoApps, old: str, new: str,
     names = loop_git.changed_names(apps.root, old, new)
     if not names:
         return {}
-    own = holders(apps, names, _owned(apps, old, new))
+    own = holders(apps, names, owned(apps, old, new))
     files = [apps.root / name for name in names]
     out: dict[str, str] = {}
     for app in apps.parts:
@@ -163,7 +163,7 @@ def touched(apps: RepoApps, old: str, new: str,
     return out
 
 
-def _owned(apps: RepoApps, old: str, new: str) -> dict[str, set[str]]:
+def owned(apps: RepoApps, old: str, new: str) -> dict[str, set[str]]:
     """Each component that names its paths in the `.aiworkflowrc` of the
     checkout → the files that differ between `old` and `new` and that those
     match."""

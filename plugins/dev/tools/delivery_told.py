@@ -158,17 +158,26 @@ def _told_gates(loop) -> list[str]:
     """The last run of the gate before the push in each repo it ran in: a
     session with no procedure doc rules from the suites, and the full test
     run's logs are of an older tree."""
-    last = {row.get("repo", str(loop.repo_root)): row
-            for row in loop.state["history"]
-            if row.get("role") == "delivery-gate"}
-    return [DELIVERY_GATE_ROW.format(
-                root=repo, outcome=row["outcome"],
-                log=loop.slice_dir / f"delivery_gate_r{row['round']}.log")
+    return [DELIVERY_GATE_ROW.format(root=repo, outcome=row["outcome"],
+                                     log=_gate_log(loop, row))
             + (DELIVERY_GATE_LEFT_OUT.format(apps=", ".join(row["left_out"]))
                if row.get("left_out") else "")
             + (DELIVERY_GATE_KEPT.format(cmds=_by_component(row["kept"]))
                if row.get("kept") else "")
-            for repo, row in sorted(last.items())]
+            for repo, row in sorted(_last_gates(loop).items())]
+
+
+def _last_gates(loop) -> dict[str, dict]:
+    """The history row of the last run of the gate before the push, by its
+    repo."""
+    return {row.get("repo", str(loop.repo_root)): row
+            for row in loop.state["history"]
+            if row.get("role") == "delivery-gate"}
+
+
+def _gate_log(loop, row: dict) -> Path:
+    """The log of that run."""
+    return loop.slice_dir / f"delivery_gate_r{row['round']}.log"
 
 
 def _by_component(cmds: Iterable[str]) -> str:

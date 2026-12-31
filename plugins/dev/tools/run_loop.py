@@ -167,6 +167,7 @@ from run_project import RunProject  # noqa: E402
 from run_push_check import RunPushCheck  # noqa: E402
 from run_push_origin import RunPushOrigin  # noqa: E402
 from run_reattach import RunReattach  # noqa: E402
+from run_rebase_gate import RunRebaseGate  # noqa: E402
 from run_records import RunRecords  # noqa: E402
 from run_red_gate import RunRedGate  # noqa: E402
 from run_refactoring import RunRefactoring  # noqa: E402
@@ -217,10 +218,10 @@ class RunLoop(RunState, RunRepos, RunOrigin, RunRulings, RunExtraApps, RunPlan, 
               RunReviewQuestion, RunAppendedPhases, RunReport, RunSweep, RunSweepApps,
               RunLeftOut, RunSweepMerge, RunSweepOwed, RunSweepCommand, RunSweepRerun,
               RunSweepRows, RunSweepFixer, RunDeliveryReds,
-              RunDeliveryMeasurement, RunDelivery, RunPushOrigin, RunAcceptance, RunCriteria,
-              RunPushCheck, RunGithub, RunDocs, RunDocsLanding, RunDocDiffs, RunDiffSections,
-              RunDocGate, RunWrapUp, RunWrapUpSession, RunWrapUpGate, RunWrapUpRed,
-              RunWrapUpLeftOut, RunTakeBack, RunFixes, RunFixesRepos, RunFixesSession,
+              RunDeliveryMeasurement, RunDelivery, RunPushOrigin, RunRebaseGate, RunAcceptance,
+              RunCriteria, RunPushCheck, RunGithub, RunDocs, RunDocsLanding, RunDocDiffs,
+              RunDiffSections, RunDocGate, RunWrapUp, RunWrapUpSession, RunWrapUpGate,
+              RunWrapUpRed, RunWrapUpLeftOut, RunTakeBack, RunFixes, RunFixesRepos, RunFixesSession,
               RunFixesRecord, RunProject, RunSpecPush, RunStart, RunCourse, RunStops):
     def __init__(self, slice_dir: Path, resume: bool, verbose: bool = False,
                  step: str | None = None, spec_push: bool = False,

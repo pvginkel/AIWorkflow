@@ -86,7 +86,7 @@ Deterministic facts from the driver:
 {stage_block}- The slice folder is {slice_dir}; the plan is {plan_path}. Check off
   {verification_path} as you verify (verdict + evidence per item).
 - {close_out_line}
-{starts_line}{met_block}{origin_line}{hold_block}{push_line}{delivered_block}{rulings_block}
+{starts_line}{met_block}{origin_line}{rebase_block}{hold_block}{push_line}{delivered_block}{rulings_block}
 {sweep_block}
 {philosophy_line}
 Findings route through a generation bar, stated for this pass:
@@ -234,9 +234,9 @@ DOC_HELD_OUT = (" — held out of it, because plan.md marks them never to "
 # sentence per repo of the slice whose origin had moved when the driver looked,
 # before it took the devlock, while it waited for it or once it had it
 # (`_take_test_origin`); empty where none had, and where `[devlock]
-# take_origin` is off. The project's procedure orders a rebase and a gate after
-# it, and this says where they are owed. `{origin}` is origin's commit,
-# `{behind}` the commits the base lacked.
+# take_origin` is off. The project's procedure orders a rebase, and this says
+# where it is owed, with the gate after it (REBASE_GATE_BLOCK). `{origin}` is
+# origin's commit, `{behind}` the commits the base lacked.
 #
 # Where the driver took origin: `{how}` is ORIGIN_TAKEN_HOW's, `{swept}` one
 # of the three below, by what the full test run covers of the repo.
@@ -245,27 +245,44 @@ TEST_ORIGIN_TAKEN = """\
   session the driver {how} at `{origin}`{swept}.
 """
 TEST_ORIGIN_SWEPT = """ and
-  ran the gate sweep below on the result, so the rebase there and the gate
-  after it that your procedure doc orders are owed only where origin has moved
-  since\
+  ran the gate sweep below on the result, so the rebase there that your
+  procedure doc orders is owed only where origin has moved since, and after it
+  the gate of what the command given for that repo names\
 """
 # The same of a repo that has an app which that run left as an earlier one had it.
 TEST_ORIGIN_SWEPT_IN_PART = """ and
   made the gate sweep below again on the result, but for the apps it marks NOT
-  TESTED there, so the rebase there and the gate after it that your procedure
-  doc orders are owed only where origin has moved since\
+  TESTED there, so the rebase there that your procedure doc orders is owed only
+  where origin has moved since, and after it the gate of what the command given
+  for that repo names\
 """
 TEST_ORIGIN_UNSWEPT = """, so
   the rebase there that your procedure doc orders is owed only where origin
-  has moved since; no gate sweep covers that repo, so its gate is still
-  yours\
+  has moved since, and after it the gate of what the command given for that
+  repo names. No gate sweep covers that repo, so what else your procedure doc
+  has you check there is still yours\
 """
 # Where it left origin's commits out: `{why}` as its log says it.
 TEST_ORIGIN_LEFT = """\
 - {root}: origin/{base} holds {behind} commit(s) the local {base} lacks, up to
   `{origin}`, and the driver left them out: {why}. The rebase there that your
-  procedure doc orders is yours, and so is the gate after it.
+  procedure doc orders is yours, and so is the gate after it, of what the
+  command given for that repo names.
 """
+
+# Acceptance's `{rebase_block}` where its session pushes (run_rebase_gate.py):
+# a REBASE_GATE_ROW per repo it may push, with the `{command}` that names what
+# it gates after a rebase of its own (rebase_gate.py), which test-agent.md has
+# the rule on. `{tested}` is REBASE_GATE_TESTED in a repo with several apps,
+# else empty.
+REBASE_GATE_BLOCK = """\
+- After a rebase of yours the push rests on your own gate, on the head you push,
+  of what this command names for that repo, asked on that very head. An app of
+  the slice's that it spares is not tested there:
+{rows}
+"""
+REBASE_GATE_ROW = "  - {root}: `{command}`{tested}"
+REBASE_GATE_TESTED = ". Tested last: {runs}"
 
 # Acceptance's `{delivered_block}` where the driver delivered the slice
 # (delivery_told.py): `{first}` DELIVERED_FAILED where a rollout failed, else empty,

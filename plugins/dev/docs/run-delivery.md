@@ -357,6 +357,29 @@ it pushes in the driver's place, after steps 1 to 6:
 
 It rebases, gates, pushes and waits by its procedure doc, and the push check follows it (§
 Acceptance). Its dispatch says what the driver took in and tested, or what it left out and why.
+
+**After a rebase of its own it tests again what the driver would.** Its push rests on a gate that it
+ran itself, on the head it pushes. What that gate is of, a command names (`tools/rebase_gate.py`), by
+the change between the head before the rebase and the one after it. The dispatch has the command ready
+for each repo of the run that the plan does not hold (`run_rebase_gate.py`), with the slice's apps
+there.
+
+| The repo | What the session gates in it |
+|---|---|
+| has several apps, and its project says which libraries they use ([project-contract.md](project-contract.md) § The libraries an app uses) | each of the slice's apps of which something that came in is a file of its own or of a library it uses, or which has other components by now, whole. No other app, one that what came in alone changed among them |
+| any other | each component whose files differ between the two heads, as a gate maps a diff |
+| has several apps, and its project's command gives no answer | every app of the slice's, since any may use what came in, and each component whose files differ. The answer says why |
+
+- **The slice's apps are those of its full test run**, one that a merge of the driver's left as it was
+  among them, and none that the run left out. In a repo that run never took in they are those that the
+  slice changed there and those that its plan names, or every one where the driver cannot tell.
+- **A component whose files the rebased repo holds and another one lists** is named with the rebased one:
+  with its whole app where that is one of the slice's and the repo that lists it says what its apps use,
+  and by itself where that says nothing. So a repo with no manifest can have something to gate too.
+- **An app that is spared is not green on what goes out.** The round's hand-back names it as not tested
+  there, with the run that tested it last.
+- A procedure doc may order more after a rebase, and this takes nothing of that back.
+
 Where a build of the driver's is red behind that round, the driver follows it again once the session
 has handed back, and a criterion that needs it is `owed` to that. Behind a delivery by hand nobody
 follows it, and the run can end over the red build. With `test_phase` off the session has no
