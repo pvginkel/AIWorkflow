@@ -538,6 +538,27 @@ def test_a_change_there_is_one_of_the_components_app():
         assert {part for _, part, _ in ran} == {*CORE, "core:client"}
 
 
+def test_the_slices_own_change_there_has_a_spared_app_in_a_run_made_for_a_red():
+    """As one of the app's own files has it, and what the slice changed there
+    before the app last ran has not."""
+    for late, runs in ((True, ["core", "projects"]), (False, ["projects"])):
+        with world() as (w, a):
+            root = client(w, a)
+            a.phase("0", "a.txt", root=root)
+            assert w.ran([PROJECTS_API]) == ["core", "projects"]
+            a.r.reds = {("repo", "projects:backend", "lint")}
+            assert w.again("apps/projects/new.py") == ["projects"]
+            assert w.kept() == {"core": 1}
+            a.r.reds.clear()
+            if late:
+                a.phase("2", "b.txt", root=root)
+            a.commit("apps/projects/fix.py")
+            assert a.full_run() == runs
+            assert w.kept() == ({} if late else {"core": 1})
+            assert ("core runs (since full test run r2: Client changed, which "
+                    "holds files of it)" in a.log) is late
+
+
 # -- the gates after it ----------------------------------------------------------
 
 def changed_files(a):
