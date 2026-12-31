@@ -11,7 +11,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from testkit_apps import EVERY_APP, of  # noqa: E402
-from testkit_apps_run import OLDER, SPARED_NONE, says, trial  # noqa: E402
+from testkit_apps_run import OLDER, SPARED_NONE, USES, says, trial  # noqa: E402
+from testkit_git import sh  # noqa: E402
 from testkit_loop import V  # noqa: E402
 from testkit_slice import append_phase, phase_section  # noqa: E402
 
@@ -98,6 +99,23 @@ def test_a_library_that_origin_changed_has_the_app_that_uses_it_run_again():
         assert t.before_push() == ([], but("core"))
         assert t.apps_run() == {"core"}
         assert "kept" not in t.r.sweeps[1]
+
+
+def test_a_change_of_the_slices_that_origin_moved_has_the_app_run_that_it_is_in_now():
+    """One that the full test run left out, and one that came into being with
+    the move."""
+    for target, path, to, adds, again in (
+            ("core:backend", API, "apps/projects/backend/shared.py", {},
+             ["core", "projects"]),
+            ("root", "README.md", "apps/films/README.md",
+             {"films:app": "apps/films"}, ["root", "films"])):
+        with trial(says({**USES, "films": []} if adds else USES)) as t:
+            t.runs(target, t.writes(path), docs=t.others_move(path, to, adds))
+            assert "more" in sh(t.repo, "show", f"origin/main:{to}")
+            assert t.full_runs() == [again[:1], again], to
+            assert f"{again[1]} runs (changed by the slice)" in t.log
+            assert t.apps_run() == {*again}
+            assert t.before_push() == ([], but(*again)), to
 
 
 def test_what_the_docs_write_meanwhile_runs_what_it_runs_with_no_merge():

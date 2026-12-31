@@ -233,6 +233,31 @@ def test_what_stands_in_a_merges_way_is_read_off_either_refusal():
         "result.") == []
 
 
+def test_a_file_that_one_side_took_away_and_the_other_changed_is_like_neither():
+    """Nor is one that the one side moved and the other has not: where only one
+    of them has a file, a merge leaves it as that one has it."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git():
+        repo, base = split_repo(tmp)
+
+        def commit(change):
+            sh(repo, "checkout", "-q", "--detach", base)
+            change()
+            sh(repo, "add", "-A")
+            sh(repo, "commit", "-qm", "work")
+            return sh(repo, "rev-parse", "HEAD")
+
+        api, at = repo / "backend/api.py", "frontend/déjà vu.py"
+        changed = commit(lambda: api.write_text("changed\n"))
+        gone = commit(api.unlink)
+        moved = commit(lambda: api.rename(repo / at))
+        for now, tree, path in ((changed, gone, "backend/api.py"),
+                                (gone, changed, "backend/api.py"),
+                                (moved, gone, at)):
+            met = loop_git.laid(repo, base, now, f"{tree}^{{tree}}")
+            assert loop_git.changed_names(repo, met, tree) == (path,)
+            assert path in loop_git.changed_names(repo, met, now)
+
+
 if __name__ == "__main__":
     _tests = [v for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

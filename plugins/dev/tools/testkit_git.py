@@ -482,6 +482,19 @@ def pushed(clone, path, text):
     return sh(clone, "rev-parse", "HEAD")
 
 
+def moved(clone, old, new, **more):
+    """A commit in `clone` that moves the file `old` to `new` and has the files
+    `more`, each by its path, say what is given; pushed to origin."""
+    (clone / new).parent.mkdir(parents=True, exist_ok=True)
+    sh(clone, "mv", old, new)
+    for path, text in more.items():
+        (clone / path).parent.mkdir(parents=True, exist_ok=True)
+        (clone / path).write_text(text)
+    sh(clone, "add", "-A")
+    sh(clone, "commit", "-qm", f"elsewhere: {old} moved")
+    sh(clone, "push", "-q", "origin", "main")
+
+
 def local_commit(repo, path):
     """A commit on the code repo's main that origin has not got; its sha."""
     file = repo / path

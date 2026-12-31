@@ -115,14 +115,18 @@ operator's rule: a change of an unrelated app needs no full test of the slice's 
 | the run before had it, and origin brought neither | **stays as it was**: it keeps the rows it has, with the run and the commit they are of. What the slice changed of it since is for the gate before the push |
 | the run before left it out, and only origin changed it since, or a library it uses | stays left out |
 | the run before left it out, and the slice changed it since, or the plan names it by now | runs whole |
+| the run before did not have it, and origin moved a change of the slice's into it | runs whole |
 
 - **It is held against what the app last ran on**, so that a second merge misses nothing of the first.
   What origin brought is told by the commits, whoever took them in: what of the slice's own is on
   origin by then is not among it.
-- **A repo's first run for origin's commits** is of the slice's apps, and an app that came into being
-  with the merge is none of those. One that has other components by now than its rows are of runs whole.
-- **An app that came into being after the run before** runs whole where the slice added it or changed a
-  file of it. One that origin alone brought stays out, also where a session took it in.
+- **What the slice changed goes by where it is now** (`_slices_own`), also what it changed before the run
+  before. Origin moves a file into another app, lists the file's folder as an app, or lists an app over
+  another repo that the slice changed: that app holds the slice's change then, and is no unrelated one.
+- **A repo's first run for origin's commits** is of the slice's apps. One that has other components by now
+  than its rows are of runs whole.
+- **An app that came into being after the run before** runs whole where the slice added it or a change of
+  the slice's is in it. One that origin alone brought stays out, also where a session took it in.
 - **A component whose files another repo holds** has them for its app's own: origin's commits there have
   the whole app run, and an app that was left out stays out.
 - **A run made again for anything else has the apps that the one before it ran**, origin's commits in it
@@ -545,7 +549,8 @@ left out on (`run_left_out.py`). The gate's log and its history row name it.
 
 - What origin brought is no such change where the project says which libraries its apps use, above all in
   the fixes pass, which takes origin in and makes no full test run. There it includes what another slice
-  pushed out of the same checkout once the run was over. Where nobody can tell what origin brought or what
+  pushed out of the same checkout once the run was over. It is one where it moved a change of the slice's
+  into the app, in the fixes pass one of the pass's. Where nobody can tell what origin brought or what
   the apps use, it is one, and the log says why.
 - After any other change of it, one of text alone among them, every component of it runs, but for what a gate
   had green since. None has a green from before: the full test run took none for it.

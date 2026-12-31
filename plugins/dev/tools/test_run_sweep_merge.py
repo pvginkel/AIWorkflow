@@ -32,7 +32,14 @@ from sweep_prompts import (  # noqa: E402
 )
 from testkit_apps import EVERY_APP, VERBS, apps, of  # noqa: E402
 from testkit_apps_run import USES, says  # noqa: E402
-from testkit_git import commit_file, plain_git, pushed, sh, with_origin  # noqa: E402
+from testkit_git import (  # noqa: E402
+    commit_file,
+    moved,
+    plain_git,
+    pushed,
+    sh,
+    with_origin,
+)
 from testkit_project_command import fence  # noqa: E402
 from testkit_slice import component_argv, flat, rc  # noqa: E402
 
@@ -233,6 +240,61 @@ def test_an_app_that_came_after_the_run_is_the_slices_where_it_had_a_hand_in_it(
             assert w.kept() == {"core": 1}
             assert ("films runs (it came after full test run r1, and not by "
                     "origin alone)" in a.log) is bool(mine)
+
+
+def test_a_left_out_app_that_origin_moved_a_change_of_the_slices_into_runs():
+    """Whoever took that in, and also where the slice's commit was on origin by
+    then, with a file that it made too. Any other file that origin moves there
+    is origin's alone."""
+    made, other = "apps/core/backend/made.py", "apps/core/frontend/App.tsx"
+    for changed, path, delivered in ((API, API, False), (API, API, True),
+                                     (made, made, True), (made, other, False)):
+        for by_session in (False, True):
+            with world() as (w, a):
+                w.ran([changed])
+                if delivered:
+                    w.push()
+                far = w.far[str(a.repo)]
+                sh(far, "pull", "-q")
+                moved(far, path, "apps/projects/backend/shared.py")
+                if by_session:
+                    sh(a.repo, "pull", "-q", "--rebase")
+                    a.r._note_origin_come(a.repo, "main")
+                else:
+                    w.take()
+                case = (changed, path, delivered, by_session)
+                runs = ["core", "projects"] if path == changed else ["core"]
+                assert a.full_run(a.r._full_run_for_push) == runs, case
+                assert ("projects runs (changed by the slice)" in a.log) is (
+                    path == changed), case
+                assert a.left_out() == {"repo": [
+                    app for app in EVERY_APP if app not in runs]}
+
+
+def test_an_app_that_origin_lists_over_a_change_of_the_slices_runs():
+    """Over a folder of the root's that the slice had changed a file in, and
+    over another repo that it had changed. Over one that it had not, that app
+    is origin's alone."""
+    for theirs, runs in ((False, ["music", "films"]), (True, [])):
+        with world() as (w, a):
+            sib, real = a.sibling("Client", manifest=False), a.lists["repo"]
+            w.origin(sib)
+            a.lists["repo"] = lambda cwd, real=real, sib=sib: {
+                **real(cwd), **({"music:web": sib,
+                                 "films:app": Path(cwd) / "libs/films"}
+                                if "films" in (Path(cwd) / MANIFEST).read_text()
+                                else {})}
+            if theirs:
+                w.ran([API])
+                w.theirs("b.txt", root=sib)
+                w.theirs("libs/films/a.py")
+            else:
+                a.phase("0", "b.txt", root=sib, target="../Client")
+                w.ran([API], ["libs/films/a.py"])
+            w.theirs(MANIFEST, text="films")
+            assert [app for app in a.full_run(a.r._full_run_for_push)
+                    if app in ("music", "films")] == runs, a.log[-900:]
+            assert ("films runs (changed by the slice)" in a.log) is not theirs
 
 
 def test_a_repos_first_run_for_origins_commits_is_of_the_slices_apps():
@@ -721,6 +783,25 @@ def test_the_fixes_pass_takes_what_went_out_after_the_run_for_others():
                 ["projects:backend"] if runs else [])), after.__name__
             assert row["left_out"] == [
                 *([] if runs else ["projects"]), "docs"], after.__name__
+
+
+def test_a_gate_runs_the_app_that_origin_moved_a_change_of_the_slices_into():
+    """In a repo that sessions share another one takes origin in, and no full
+    test run is made again for that."""
+    for path, runs in ((API, ["projects:backend"]),
+                       ("apps/core/frontend/App.tsx", [])):
+        with world() as (w, a):
+            w.ran([API])
+            a.r._shared = {a.repo}
+            moved(w.far[str(a.repo)], path, "apps/projects/backend/shared")
+            sh(a.repo, "pull", "-q", "--no-rebase", "--no-edit")
+            a.r._note_origin_come(a.repo, "main")
+            assert a.full_run(a.r._full_run_for_push) == []
+            ran, row = a.gate()
+            assert ("repo", "projects:backend", "test") in ran or not runs
+            assert ("projects" in row["left_out"]) is not runs, path
+            assert a.r._gate_ran_since(a.repo) == [
+                name.partition(":")[0] for name in runs]
 
 
 def test_a_red_the_wrap_ups_gate_meets_in_a_spared_app_is_on_a_moved_tree():

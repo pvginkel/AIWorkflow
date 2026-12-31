@@ -253,16 +253,34 @@ def every_changed_file(root: Path, old: str, new: str
 def laid(root: Path, was: str, now: str, tree: str) -> str:
     """The tree that `tree`, one of the repo at `root`, becomes with what
     changed between `was` and `now` laid on it, as a merge lays it. A file in
-    which the two meet holds both sides between git's marks, so it is like
-    neither. ValueError, with git's message, when git cannot say."""
-    args = ("merge-tree", "--write-tree", "--no-messages",
+    which the two meet is like neither there, also one that the one side has
+    and the other took away or moved (`_like_neither`). ValueError, with git's
+    message, when git cannot say."""
+    args = ("merge-tree", "--write-tree", "--no-messages", "--name-only", "-z",
             f"--merge-base={was}", tree, now)
-    result = subprocess.run(["git", *args], cwd=str(root), capture_output=True,
-                            text=True, errors="replace")
+    result = subprocess.run(["git", *args], cwd=str(root), capture_output=True)
     if result.returncode not in (0, 1):     # 1: some file is in conflict
+        said = (result.stderr or result.stdout).decode(errors="replace")
         raise ValueError(f"`git {' '.join(args)}` failed in {root}: "
-                         f"{(result.stderr or result.stdout).strip()}")
-    return result.stdout.partition("\n")[0]
+                         f"{said.strip()}")
+    at, *met = filter(None, map(os.fsdecode, result.stdout.split(b"\0")))
+    return _like_neither(root, at, met) if met else at
+
+
+def _like_neither(root: Path, tree: str, names: list[str]) -> str:
+    """`tree`, one of the repo at `root`, with one of git's marks for all that
+    each file of `names` says, which no side of a merge has. ValueError, with
+    git's message, when git cannot."""
+    with tempfile.TemporaryDirectory(prefix="laid-") as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
+        (Path(tmp) / "mark").write_text("<<<<<<<\n")
+        mark = _git_in(root, "hash-object", "-w", "--no-filters",
+                       str(Path(tmp) / "mark"))
+        _git_in(root, "read-tree", tree, env=env)
+        for name in names:
+            _git_in(root, "update-index", "--add", "--replace", "--cacheinfo",
+                    f"100644,{mark},{name}", env=env)
+        return _git_in(root, "write-tree", env=env)
 
 
 # text_changes' answers: a pair of trees never changes, so neither does it.

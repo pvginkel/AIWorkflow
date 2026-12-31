@@ -129,19 +129,19 @@ class RunLeftOut:
         """What a gate after the full test run leaves out of the repo at
         `root`, on `tree`, each app with its components: an app that run left
         out, while nothing of it changed since, or nothing but what origin
-        brought where the project says what its apps use
-        (`_left_out_but_for_origin`). After any other change of it none of its
-        components has a green to stand on, and all of them run. One that runs
-        from the repo's root is a gate's all the same for a file that is no
-        app's, and runs by itself then (`touched_components`)."""
+        brought where the project says what its apps use, with no change of the
+        slice's in that (`_left_out_but_for_origin`). After any other change of
+        it none of its components has a green to stand on, and all of them run.
+        One that runs from the repo's root is a gate's all the same for a file
+        that is no app's, and runs by itself then (`touched_components`)."""
         sweep = self.state.get("gate_sweep") or {}
         rows = self._left_out_rows(sweep, root)
         if not rows or tree is None:
             return {}
         apps = RepoApps(components, root)
         try:
-            was, stood = self._left_out_but_for_origin(sweep, root)
-            changed = self._apps_from(root, apps, was, stood, tree)
+            was, stood, mine = self._left_out_but_for_origin(sweep, root, apps)
+            changed = mine | self._apps_from(root, apps, was, stood, tree)
             origins = (set() if was == self._left_out_on(sweep, root)
                        and stood == rows
                        else self._apps_since(sweep, root, apps, tree))
@@ -190,9 +190,8 @@ class RunLeftOut:
             return []
         apps = RepoApps(kc_environment.load_project_dirs(root), root)
         try:
-            changed = self._apps_from(
-                root, apps, *self._left_out_but_for_origin(sweep, root),
-                "HEAD")
+            was, stood, mine = self._left_out_but_for_origin(sweep, root, apps)
+            changed = mine | self._apps_from(root, apps, was, stood, "HEAD")
         except (ValueError, Bailout) as e:
             why = e.details if isinstance(e, Bailout) else str(e)
             self.log(f"[acceptance] {apps.root.name}: every app that the full "

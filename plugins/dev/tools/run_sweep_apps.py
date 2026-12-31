@@ -8,6 +8,7 @@ One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's 
 and its other parts through `self`.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 
 import app_changes
@@ -20,6 +21,10 @@ from named_commits import _commit_entry
 from plan_phases import parse_plan
 from repo_apps import RepoApps, app_of
 from run_extra_apps import ExtraApp
+
+# The two trees or commits of a repo between which the slice's net diff there
+# is, None where it made nothing there.
+Work = Callable[[Path], tuple[str, str] | None]
 
 
 class RunSweepApps:
@@ -119,22 +124,27 @@ class RunSweepApps:
             "[apps]", apps.root, apps.dirs, old, new) if names else {}
         return app_changes.holders(apps, names, owned)
 
-    def _apps_slice_changed(self, root: Path, apps: RepoApps) -> set[str]:
+    def _apps_slice_changed(self, root: Path, apps: RepoApps,
+                            work: Work | None = None) -> set[str]:
         """The apps of the repo at `root` that the slice changed: by its net
         diff there, and by its work in another repo that holds the files of a
-        component. ValueError or a Bailout where the driver cannot tell."""
-        work = self._slice_work(root)
-        changed = self._apps_between(root, apps, *work) if work else set()
+        component. `work` says between which two that diff is, `_slice_work`
+        where none is given. ValueError or a Bailout where the driver cannot
+        tell."""
+        work = work or self._slice_work
+        ends = work(root)
+        changed = self._apps_between(root, apps, *ends) if ends else set()
         return changed | {
             app_of(name) for name, repo in self._held_elsewhere(root).items()
-            if repo and self._slice_changed(Path(repo))}
+            if repo and self._slice_changed(Path(repo), work)}
 
-    def _slice_changed(self, repo: Path) -> bool:
-        """Whether the slice's work changed anything in `repo`, True too where
-        the driver cannot tell."""
+    @staticmethod
+    def _slice_changed(repo: Path, work: Work) -> bool:
+        """Whether the slice's work changed anything in `repo`, by what `work`
+        says of it, True too where the driver cannot tell."""
         try:
-            work = self._slice_work(repo)
-            return bool(work and loop_git.changed_names(repo, *work))
+            ends = work(repo)
+            return bool(ends and loop_git.changed_names(repo, *ends))
         except (ValueError, Bailout):
             return True
 

@@ -328,32 +328,26 @@ class RunSweepMerge:
 
     def _why_others(self, at: RepoAgain) -> dict[str, str]:
         """Why an app runs that the run before left out, or that nobody had
-        run: something changed it since that is not origin's, the slice changed
-        or added it, or the plan names it. The slice's own diff holds what a
-        session took in of origin's too, and so does not say whose an app is
-        that came after that run (`_origins_apps`). A run that was dropped has
-        no rows any more, and what it did not leave out it had."""
+        run: it holds a change of the slice's, also one that origin moved there
+        since (`_slices_own`), something changed it since that is not origin's,
+        the slice added it, or the plan names it. A run that was dropped has no
+        rows any more, and what it did not leave out it had."""
         before, root = at.before, at.root
         ran = f"full test run r{before.get('run')}"
         out = {row["app"] for row in self._left_out_rows(before, root)}
-        changed = self._apps_slice_changed(root, at.apps)
-        why = dict.fromkeys(changed - out, "changed by the slice")
+        why = dict.fromkeys(
+            self._apps_slice_changed(root, at.apps, self._slices_own),
+            "changed by the slice")
         if str(root) in (before.get("commits") or {}):
             was, rows = self._left_out_laid(before, root)
             why |= dict.fromkeys(
                 self._apps_from(root, at.apps, was, rows, at.tree),
                 f"changed since {ran}, and not by origin alone")
-            if "results" not in before:
-                why |= dict.fromkeys(set(at.apps.parts) - out,
-                                     f"in {ran} too")
-            else:
-                new = set(at.apps.parts) - out - at.stood.keys()
-                origins = self._origins_apps(before, root, at.apps, new,
-                                             at.tree)
-                why |= dict.fromkeys(
-                    new, f"it came after {ran}, and not by origin alone")
-                why = {app: said for app, said in why.items()
-                       if app not in origins}
+            new, said = set(at.apps.parts) - out - at.stood.keys(), "in {} too"
+            if "results" in before:
+                new -= self._origins_apps(before, root, at.apps, new, at.tree)
+                said = "it came after {}, and not by origin alone"
+            why = dict.fromkeys(new, said.format(ran)) | why
         for named in self._named_apps():
             if named.root.resolve() == at.apps.root:
                 why.setdefault(named.app, "named by the plan")
@@ -398,13 +392,27 @@ class RunSweepMerge:
             raise ValueError(e.details) from None
         return tree
 
+    def _slices_own(self, root: Path) -> tuple[str, str] | None:
+        """`_slice_work` in the repo at `root`, with what origin brought since
+        laid on the tree before that work. What differs between the two is the
+        slice's own then, in the file that holds it by now: neither what a
+        session took in of origin's, which moves no start of the slice's, nor
+        what others pushed on top of the slice's commits."""
+        work = self._slice_work(root)
+        if work is None:
+            return None
+        start, now = work
+        return self._with_origin(root, start, self.git(
+            "rev-parse", f"{start}^{{tree}}", root=root), now), now
+
     def _origins_apps(self, sweep: dict, root: Path, apps: RepoApps,
                       new: Collection[str], tree: str) -> set[str]:
         """Those of the apps `new` of the repo at `root`, which came after the
         full test run `sweep`, that origin alone brought up to `tree`: listed by
-        the manifest as origin's commits leave it on that run's tree, and with
-        no file that anybody else changed since. Where the driver cannot tell,
-        none, which the log says."""
+        the manifest as origin's commits leave it on that run's tree, with no
+        file that anybody else changed since, and with no change of the slice's
+        from before that run. Where the driver cannot tell, none, which the log
+        says."""
         if not new:
             return set()
         try:
@@ -413,7 +421,8 @@ class RunSweepMerge:
             if laid == was:
                 return set()
             return (set(new) & self._apps_listed_on(root, laid)) \
-                - self._apps_between(root, apps, laid, tree)
+                - self._apps_between(root, apps, laid, tree) \
+                - self._apps_slice_changed(root, apps, self._slices_own)
         except (ValueError, Bailout) as e:
             why = e.details if isinstance(e, Bailout) else str(e)
             self.log(f"[apps] {Path(root).name}: every app that came after "
@@ -447,29 +456,32 @@ class RunSweepMerge:
                 for repo, tree in row["held"].items()}} if row.get("held")
             else row for row in self._left_out_rows(sweep, root)]
 
-    def _left_out_but_for_origin(self, sweep: dict, root: Path
-                                 ) -> tuple[str, list[dict]]:
+    def _left_out_but_for_origin(self, sweep: dict, root: Path, apps: RepoApps
+                                 ) -> tuple[str, list[dict], set[str]]:
         """What a gate after the full test run `sweep` holds the apps that it
         left out of the repo at `root` against: that run's tree and their
         records, and in a repo whose project says what its apps use
         `_left_out_laid`'s, so that an app which origin alone changed is none
-        that changed. A project's answer that cannot be had spares none, and
-        the log says so."""
+        that changed. With them, there, the apps that hold a change of the
+        slice's (`_slices_own`), which are none of those. A project's answer
+        that cannot be had spares none, and the log says so."""
         plain = (self._left_out_on(sweep, root),
                  self._left_out_rows(sweep, root))
         if not app_changes.says(root):
-            return plain
+            return *plain, set()
         said = (f"[gate] {Path(root).name}: an app that origin changed since "
                 "the full test run is not left out, since ")
         try:
             laid = self._left_out_laid(sweep, root)
-            return (plain if laid == plain
-                    or app_changes.libraries(root) is None else laid)
+            if laid != plain and app_changes.libraries(root) is not None:
+                return *laid, self._apps_slice_changed(root, apps,
+                                                       self._slices_own)
         except app_changes.NoAnswer as e:
             self.log(f"{said}nobody can tell what its apps use: {e}")
-        except ValueError as e:
-            self.log(f"{said}the driver cannot tell what origin brought: {e}")
-        return plain
+        except (ValueError, Bailout) as e:
+            why = e.details if isinstance(e, Bailout) else str(e)
+            self.log(f"{said}the driver cannot tell what origin brought: {why}")
+        return *plain, set()
 
     def _before_merge(self, root: Path | str, component: str | None, tree: str,
                       found: dict | None) -> dict | None:

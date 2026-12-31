@@ -19,7 +19,7 @@ from repo_apps import app_of
 from testkit_apps import VERBS, Apps, AppsLoop
 from testkit_delivery import FOLLOW, quiet
 from testkit_driver import RunLoop, patched
-from testkit_git import plain_git, pushed, sh, with_origin
+from testkit_git import moved, plain_git, pushed, sh, with_origin
 from testkit_loop import FetchingLoop, V
 from testkit_project_command import fence
 from testkit_slice import load_state, phase_section, rc
@@ -155,6 +155,26 @@ class Trial(Apps):
             pushed(far, path, text)
             if and_ is not None:
                 and_(loop)
+        return effect
+
+    def others_move(self, old, new, adds=None):
+        """A session's effect: meanwhile somebody moves the file `old` to `new`,
+        with the components `adds`, each with its folder, in the manifest: kc
+        lists them where that is checked out."""
+        listed = str(kc_environment.MANIFEST_REL)
+
+        def effect(loop):
+            far, was = self.far["repo"], self.lists["repo"]
+
+            def every(cwd):
+                return {**was(cwd), **{name: Path(cwd) / at
+                                       for name, at in (adds or {}).items()}}
+
+            self.lists["repo"] = lambda cwd: every(cwd) if all(
+                f'"{name}"' in (Path(cwd) / listed).read_text()
+                for name in adds or {}) else was(cwd)
+            sh(far, "pull", "-q", "--ff-only")
+            moved(far, old, new, **{listed: manifest(every(far), far)})
         return effect
 
     def names(self, *named):

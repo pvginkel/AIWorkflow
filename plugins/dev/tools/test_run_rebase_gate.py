@@ -31,7 +31,7 @@ from sweep_prompts import (  # noqa: E402
 from testkit_apps import EVERY_APP, VERBS, apps  # noqa: E402
 from testkit_apps_run import USES, manifest, says, trial  # noqa: E402
 from testkit_gate import apps_components  # noqa: E402
-from testkit_git import pushed, sh, with_origin  # noqa: E402
+from testkit_git import moved, pushed, sh, with_origin  # noqa: E402
 from testkit_loop import V, agent_prompt  # noqa: E402
 from testkit_project_command import fence  # noqa: E402
 from testkit_slice import (  # noqa: E402
@@ -285,6 +285,30 @@ def test_an_app_that_origin_alone_added_is_none_of_the_slices():
         assert ("[apps] repo: every app that came after full test run r1 "
                 "counts as the slice's, since the driver cannot tell what "
                 "origin brought: kc cannot list it") in a.log
+
+
+def test_an_app_that_origin_moved_a_change_of_the_slices_into_is_given():
+    """In a repo that sessions share, where another one took that in: no full
+    test run is made again for it, and the gate has the app. `films` came into
+    being with the move, and `projects` was left out."""
+    for to, app in (("apps/films/README.md", "films"),
+                    ("apps/projects/backend/README.md", "projects")):
+        for path in ("README.md", "docs/page.md"):
+            with world(WITH_FILMS) as a:
+                a.lists["repo"] = by_manifest
+                far = with_origin(a.tmp, a.repo)
+                a.phase("1", API, "README.md")
+                assert a.full_run() == ["root", "core"]
+                a.r._shared = {a.repo}
+                moved(far, path, to, **{MANIFEST: listed("films:app")})
+                sh(a.repo, "pull", "-q", "--no-rebase", "--no-edit")
+                assert a.full_run(a.r._full_run_for_push) == []
+                ran, _ = a.gate()
+                mine = path == "README.md"
+                assert (app in {part.partition(":")[0] for _, part, _ in ran}
+                        ) is (mine or app == "films")
+                assert rows(a)["repo"][3:] == (
+                    ({"repo": [app]},) if mine else ()), (to, path)
 
 
 def test_every_left_out_app_is_given_where_the_driver_cannot_tell():
