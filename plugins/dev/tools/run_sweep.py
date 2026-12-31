@@ -255,9 +255,8 @@ class RunSweep:
                     within: set[str]) -> set[str]:
         """What `sweep` takes over of the repo at `root`, which it is not made
         again in: the rows of the record before it but for the components
-        `within`, and the apps that it left out or as they were, but for one
-        left as it was that has a component in `within`: it runs whole. Returns
-        the components that run there, none in a repo that no run took in: its
+        `within`, and the apps that it left out or as they were. Returns the
+        components that run there, none in a repo that no run took in: its
         first gate is Delivery's."""
         key = str(root)
         if key not in (sweep.prev.get("commits") or {}):
@@ -266,11 +265,7 @@ class RunSweep:
         apps = {row["app"] for row in kept}
         within = {name for name in within if app_of(name) not in apps}
         sweep.left_out += kept
-        for row in self._kept_rows(sweep.prev, root):
-            if within.isdisjoint(row["components"]):
-                sweep.kept.append(row)
-            else:
-                within |= set(row["components"])
+        sweep.kept += self._kept_rows(sweep.prev, root)
         sweep.results += [row for row in sweep.prev["results"]
                           if row["repo"] == key
                           and row["component"] not in within]

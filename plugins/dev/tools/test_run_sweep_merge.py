@@ -510,6 +510,15 @@ def test_a_change_there_is_one_of_the_components_app():
         assert w.kept() == {"projects": 1}
         ran, row = a.gate()
         assert ran == [] and "core" in row["left_out"]
+        # where nobody can tell any more, it runs whole as it did before
+        # there was such a rule
+        tells(a.repo, "exit 1")
+        a.commit(subject="the command")
+        assert w.again("more.txt", root=root) == ["root", "core", "projects"]
+        assert "kept" not in a.sweep and "exited 1" in a.log
+    with world() as (w, a):
+        root = client(w, a)
+        assert w.ran([PROJECTS_API]) == ["projects"]
         # the slice's own change there has it run at the gate
         a.commit("b.txt", root=root)
         ran, _ = a.gate()

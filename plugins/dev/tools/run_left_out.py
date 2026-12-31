@@ -216,15 +216,19 @@ class RunLeftOut:
         """The repos in which a full test run is made again for the commits
         in those of `only`: they, and each in which an app was left out that
         one of them changed since, by holding the files of a component. That
-        app runs whole, on the repo as it stands. Of a repo in `again`, what
-        runs is known already (`_apps_again`), and the run is made there."""
+        app runs whole, on the repo as it stands, and so does one that a merge
+        left as it was and that has files in one of them. Of a repo in `again`,
+        what runs is known already (`_apps_again`), and the run is made
+        there."""
         if only is None:
             return None
         sweep = self.state.get("gate_sweep") or {}
         return {*only, *again} | {
-            str(root) for root in targets if str(root) not in again
-            for row in self._left_out_rows(sweep, root)
-            if self._held_moved(row, only)}
+            str(root) for root in targets if str(root) not in again and (
+                any(self._held_moved(row, only)
+                    for row in self._left_out_rows(sweep, root))
+                or any(set(row["commits"]) & set(only)
+                       for row in self._kept_rows(sweep, root)))}
 
     def _whole_apps(self, root: Path, names: set[str]) -> set[str]:
         """The components `names` of the repo at `root`, with every other one
