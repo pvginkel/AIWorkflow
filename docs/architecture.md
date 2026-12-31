@@ -204,8 +204,8 @@ else: its methods are those of the classes it inherits, each in a module of its 
 - `run_criteria.py` — the check on its verdicts
 - `run_push_check.py` — the check on the pushes, where its session makes them
 - `run_rebase_gate.py` — what that session is told of the gate it owes after a rebase of its own
-- `rebase_gate.py` — the command that names that gate: what is tested again, and which of the slice's
-  apps are spared
+- `rebase_gate.py` — the command that names that gate: what is tested again, and which apps are not
+  tested on what the session pushes
 
 **The fixes pass**, which makes what the operator ruled `fix now`:
 

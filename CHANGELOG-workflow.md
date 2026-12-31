@@ -43,9 +43,11 @@ libraries = "python3 scripts/app-libraries.py"
 **An acceptance session that rebases and pushes itself goes by the same rule.** Its dispatch has a
 command for each repository, `rebase_gate.py`, which names what to test again and which of the slice's
 apps are spared. The session still runs the tests itself, and its hand-back names each spared app as not
-tested on what it pushed. This replaces the scope that AIWF-262 gave that gate (v0.10.116), every
-component whose files the rebase changed, and nothing else of that ruling. Without the key the command
-names those components.
+tested on what it pushed. An app that the full test run left out, and that the docs or the wrap-up
+changed later, is named the same way: the driver's gate ran it before the rebase, and the session doesn't
+run it whole again. This replaces the scope that AIWF-262 gave that gate (v0.10.116), every component
+whose files the rebase changed, and nothing else of that ruling. Without the key the command names those
+components, and no app as not tested.
 
 **A run that is under way goes by the new rule** once its project has the key. In one that began before
 0.11.2 the driver spares no app.

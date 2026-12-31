@@ -14,8 +14,9 @@ that is checked out:
 - where the project's answer cannot be had, both are: every app of the slice's may use what came in.
 
 An app that the slice's full test run left out, and that a gate of the driver's ran since for a
-change of it, has nothing gated by this. In a repository whose project names a command for what its
-apps use, it is named as not tested on this head, with what of it came in.
+change of it, is none of the slice's here, so it is never gated whole. In a repository whose project
+names a command for what its apps use, it is named as not tested on this head, with what of it came
+in, but for the components of it that are gated by themselves.
 
 A component that another repository of the run lists, and whose files this one holds, has every
 change of this one for a change of its files, as it has in the driver's run.

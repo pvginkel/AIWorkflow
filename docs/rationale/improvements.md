@@ -978,6 +978,8 @@ on the merged tree. A session that rebases and pushes itself goes by the same co
 words are in [`settled-rulings.md`](../settled-rulings.md).
 
 **What it gives up.** A break that comes from an app which a suite only runs shows in the build of the
-push and not before it.
+push and not before it. So does a break in an app that only a gate after the full test run had, where a
+session then rebases over a change of it. By the ruling that session tests again the apps of the full
+test run and no other, so it names this one as not tested.
 
 **Readout.** Not yet read. Whole runs of the driver have gone through it on a made-up repository.
