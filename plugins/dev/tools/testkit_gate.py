@@ -73,10 +73,10 @@ class KcExitLoop(ScriptedLoop):
         self.phase_gate_order = []
         self._sweeping = False
 
-    def _run_gate_sweep(self, targets, heads, only=None):
+    def _run_gate_sweep(self, *args, **kw):
         self._sweeping = True
         try:
-            return super()._run_gate_sweep(targets, heads, only=only)
+            return super()._run_gate_sweep(*args, **kw)
         finally:
             self._sweeping = False
 

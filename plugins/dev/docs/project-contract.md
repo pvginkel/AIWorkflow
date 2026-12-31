@@ -78,7 +78,8 @@ commands in `.kubecoder/project.yaml`, runs the root app alone: a slice that can
 it names that app in its plan ([plan-template.md](plan-template.md)).
 
 **Which apps use a library** is for the project to say, by a command
-([§ 2](#the-libraries-an-app-uses)).
+([§ 2](#the-libraries-an-app-uses)). With it, a merge has only those apps of the slice's tested again
+that it touches.
 
 **Two checks look within each app**, and tell it by where a file sits:
 
@@ -178,7 +179,8 @@ and the same statement as [a phase gate](#a-selection-at-the-phase-gate-optional
 
 - **`DEV_CHANGED_FILES`** holds the paths changed since the last full green of that component's
   tests, so each component's command gets a list of its own. It covers the whole repository all the
-  same: what another component changed is on it.
+  same: what another component changed is on it. What a merge brought that left the component's app
+  as it was is not.
 - **`DEV_NAMED_TESTS`** is set and empty. Nobody names a test here.
 
 A sibling repo follows its own `.aiworkflowrc`, but for the wrap-up's gate there, which keeps the full
@@ -536,8 +538,10 @@ wherever they sit, beside the components that hold them, and leaves the root cat
 **`[apps] libraries`** (default none), in a repository with
 [several apps](#several-apps-in-one-repository-optional), names a command that prints which libraries
 each app uses. By its answer the plugin tells which apps a change touches: each that has a file of it,
-and each that uses a library that has one. With no such key the plugin knows of no app that uses
-another's files.
+and each that uses a library that has one. After a merge the full test run is then made again for those
+apps of the slice's alone, and the others are named as not tested on the merged tree
+([run-tail.md](run-tail.md) § Full test run). With no such key the plugin knows of no app that uses
+another's files, and tests every app of the slice's again, with each that the merge changed.
 
 It runs with `sh -c` from the repository's root, on the tree that is checked out there, and prints one
 JSON object: each app by its name, the root app as `root`, with a list of the folders and files that it
@@ -571,7 +575,8 @@ uses outside its own, relative to that root.
 - names a path outside the repository, or one of which git tracks no file. A misspelled folder would
   otherwise leave an app untested with nobody told.
 
-**Without an answer no app is spared**, and the log says why there is none.
+**Without an answer no app is spared**: all runs that would run with no such key, and the log says why
+there is none.
 
 **The command is asked on a tree fresh from a merge**, and while other runs may wait for the dev
 instance. So it takes a second or two, changes nothing, and needs nothing that `kc project setup` would

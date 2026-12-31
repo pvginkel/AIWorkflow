@@ -10,6 +10,7 @@ to the same exit codes. Stdlib only.
 import contextlib
 import json
 import tempfile
+from pathlib import Path
 
 import kc_environment
 import loop_git
@@ -20,6 +21,7 @@ from testkit_delivery import FOLLOW, quiet
 from testkit_driver import RunLoop, patched
 from testkit_git import plain_git, pushed, sh, with_origin
 from testkit_loop import FetchingLoop, V
+from testkit_project_command import fence
 from testkit_slice import load_state, phase_section, rc
 
 # The verbs that a component declares, where that is not every one: a root whose tests are its
@@ -44,7 +46,20 @@ path = "../Chart"
 follow = "{FOLLOW}"
 """
 
+# What the apps use, where the trial is of a project that says so: the library at the top level is
+# Core's too, and Core's own one the Projects app's.
+USES = {"root": [], "core": ["libs/pilot-ui"],
+        "projects": ["apps/core/libs/chat"], "docs": []}
+
 OLDER = "0.11.1"        # a version of the plugin that knew no app
+SPARED_NONE = "0.11.2"  # one that left no app as it was
+
+
+def says(answer=USES):
+    """The part of an `.aiworkflowrc` that names a command which prints
+    `answer`."""
+    command = f"echo '{json.dumps(answer)}'"
+    return f"\n[apps]\nlibraries = {json.dumps(command)}\n"
 
 
 def manifest(components, root):
@@ -61,20 +76,22 @@ class TrialLoop(AppsLoop):
     """AppsLoop that fetches origin. `steps` is what each gate and each full
     test run ran, in order, as (`P<id>`, `full` or the gate's role, its
     commands), and `sweeps` the record of each full test run as it was made.
-    `older` has the run begin as the plugin before the apps began one."""
+    `older` is a version of the plugin that the run began on: before the apps,
+    OLDER, as that began one."""
 
     _fetch_origin = FetchingLoop._fetch_origin
     _stand = RunLoop._stand
 
-    def __init__(self, slice_dir, script, older=False, **kw):
+    def __init__(self, slice_dir, script, older=None, **kw):
         super().__init__(slice_dir, script, **kw)
         self.older, self.steps, self.sweeps = older, [], []
 
     def _new_state(self):
         state = super()._new_state()
         if self.older:
+            state["plugin_version"] = self.older
+        if self.older == OLDER:
             del state["by_app"]
-            state["plugin_version"] = OLDER
         return state
 
     def _gate_exec(self, argv, cwd, log_file, env=None):
@@ -109,9 +126,9 @@ class Trial(Apps):
     repo by its name, for what others push, and `r` is the loop of the last
     run."""
 
-    def __init__(self, tmp):
+    def __init__(self, tmp, more=""):
         self.far = {}
-        super().__init__(tmp, config=CONFIG)
+        super().__init__(tmp, config=CONFIG + more)
         (self.slice_dir / "state.json").unlink(missing_ok=True)
 
     def begin(self, root, files):
@@ -129,9 +146,16 @@ class Trial(Apps):
         """A session's effect: a commit that changes `paths`."""
         return lambda loop: self.commit(*paths, root=root)
 
-    def others_push(self, path):
-        """A session's effect: meanwhile somebody pushes a change of `path`."""
-        return lambda loop: pushed(self.far["repo"], path, "theirs\n")
+    def others_push(self, path, text="theirs\n", and_=None):
+        """A session's effect: meanwhile somebody pushes a change of `path`,
+        beside the session's own effect `and_`."""
+        def effect(loop):
+            far = self.far["repo"]
+            sh(far, "pull", "-q", "--ff-only")
+            pushed(far, path, text)
+            if and_ is not None:
+                and_(loop)
+        return effect
 
     def names(self, *named):
         """A session's effect: meanwhile the plan gains the apps `named`, each
@@ -179,7 +203,7 @@ class Trial(Apps):
 
     def full_runs(self, name="repo"):
         """The apps of the repo `name` that each full test run was of, every
-        component of each."""
+        component of each. One left as an earlier run had it is none."""
         return [self.apps_of(name, sweep) for sweep in self.r.sweeps]
 
     def ran_in(self, step, name="repo"):
@@ -203,10 +227,12 @@ class Trial(Apps):
 
 
 @contextlib.contextmanager
-def trial():
-    """A `Trial`, its git real and what kc lists its own."""
-    with tempfile.TemporaryDirectory() as tmp, plain_git():
-        t = Trial(tmp)
+def trial(more=""):
+    """A `Trial`, its git real and what kc lists its own, with `more` in its
+    repo's `.aiworkflowrc`."""
+    with tempfile.TemporaryDirectory() as tmp, plain_git(), \
+            fence(Path(tmp).resolve()):
+        t = Trial(tmp, more)
         with patched(kc_environment, load_project_dirs=t.components), \
                 patched(loop_git, WORKTREE_ROOT=t.tmp / "worktrees"):
             yield t

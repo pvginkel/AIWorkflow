@@ -14,7 +14,13 @@ import kc_environment
 from loop_errors import Bailout
 from repo_apps import RepoApps
 from run_prompts import ORIGIN_TAKEN_HOW
-from tail_prompts import TEST_ORIGIN_LEFT, TEST_ORIGIN_SWEPT, TEST_ORIGIN_TAKEN, TEST_ORIGIN_UNSWEPT
+from tail_prompts import (
+    TEST_ORIGIN_LEFT,
+    TEST_ORIGIN_SWEPT,
+    TEST_ORIGIN_SWEPT_IN_PART,
+    TEST_ORIGIN_TAKEN,
+    TEST_ORIGIN_UNSWEPT,
+)
 
 
 class RunPushOrigin:
@@ -170,8 +176,7 @@ class RunPushOrigin:
         `test_origin` row of each repo, told while it still holds. A base
         taken or put right by hand since, over a stop, is what the agent
         finds."""
-        swept = self.state["gate_sweep"]["commits"]
-        lines = []
+        sweep, lines = self.state["gate_sweep"], []
         for root, row in {row["repo"]: row
                           for row in self._test_origin(round_)}.items():
             left = row["how"] == "left"
@@ -185,6 +190,8 @@ class RunPushOrigin:
                 TEST_ORIGIN_LEFT.format(why=row["why"], **facts) if left else
                 TEST_ORIGIN_TAKEN.format(
                     how=ORIGIN_TAKEN_HOW[row["how"]].format(base=row["base"]),
-                    swept=(TEST_ORIGIN_SWEPT if root in swept
-                           else TEST_ORIGIN_UNSWEPT), **facts))
+                    swept=(TEST_ORIGIN_UNSWEPT if root not in sweep["commits"]
+                           else TEST_ORIGIN_SWEPT_IN_PART
+                           if self._kept_rows(sweep, root)
+                           else TEST_ORIGIN_SWEPT), **facts))
         return "".join(lines)

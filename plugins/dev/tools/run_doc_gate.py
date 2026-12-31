@@ -45,6 +45,7 @@ from kc_environment import (
 from loop_errors import Bailout
 from loop_git import every_changed_file
 from plan_rulings import Ruling
+from run_left_out import LeftOut
 
 
 @dataclass
@@ -57,8 +58,11 @@ class DocGateRun:
     rulings: list                   # the gate and accept rulings on its repo
     older: dict[str, str]           # a command passed over: the log of its red
     over: DocSelecting | None       # its tests' selections, where they select
-    left_out: dict[str, list[str]]  # `_still_left_out`, of what it would run
+    left_out: dict[str, LeftOut]    # `_still_left_out`, of what it would run
     reused: dict[str, str] = field(default_factory=dict)    # a command: its run
+    # the same of a command whose result is from before a merge that left its
+    # app as it was (`_before_merge`)
+    kept: dict[str, str] = field(default_factory=dict)
     # (argv, outcome, log) of each command that ran
     ran: list[tuple[list[str], str, str]] = field(default_factory=list)
     outcomes: dict[str, str] = field(default_factory=dict)  # of every command
@@ -66,11 +70,12 @@ class DocGateRun:
 
     @property
     def outcome(self) -> str:
-        """What the gate comes to: `left_out` where that is all there was."""
-        seen = set(self.outcomes.values())
+        """What the gate comes to: `left_out` where that is all there was,
+        beside what a merge left as it was."""
+        seen = set(self.outcomes.values()) - {"kept"}
         return ("red" if "red" in seen
                 else "green" if "green" in seen
-                else "left_out" if self.left_out and not seen
+                else "left_out" if (self.left_out or self.kept) and not seen
                 else "nothing_ran")
 
     @property
@@ -117,7 +122,8 @@ class RunDocGate:
         came before, and every command is a record of its own: after a red,
         the re-run takes the commands that were green. Its line in the log
         names the run a command is taken from, and the history row's
-        `reused` maps the command to it. The row's `test_counts` is what
+        `reused` maps the command to it; `kept`, one whose result is from
+        before a merge that left its app as it was. The row's `test_counts` is what
         each `test` that ran counted in its own output, where any counted
         (D7). An app that the full test run left out stays out while nothing
         of it changed (`_still_left_out`): the log and the row's `left_out`
@@ -181,10 +187,11 @@ class RunDocGate:
             # on the record as the commands fill it, for a run that times out
             ds["gate_selection"] = over.cmds
         runs = [c for c in components if within is None or c in within]
-        left = {app: [c for c in names if c in runs] for app, names in
+        left = {app: out._replace(parts=[c for c in out.parts if c in runs])
+                for app, out in
                 self._still_left_out(root, components, tree).items()}
         gate = DocGateRun(root, log_path, tree, rulings, older or {}, over,
-                          {app: names for app, names in left.items() if names})
+                          {app: out for app, out in left.items() if out.parts})
         try:
             self._doc_gate_cmds(gate, runs, at)
         finally:
@@ -238,11 +245,12 @@ class RunDocGate:
                     at.update(cmd=cmd, start=_file_size(log_path))
                 gate.outcomes[cmd] = self._doc_gate_cmd(
                     argv, verb, component, gate.rulings, log_file, log_path,
-                    tree=gate.tree, reused=gate.reused, counts=gate.counts,
+                    tree=gate.tree, reused=gate.reused, kept=gate.kept,
+                    counts=gate.counts,
                     **({"over": over} if over is not None else {}),
                     **({"listed": True} if at is not None else {}),
                     **({} if self._is_primary(root) else {"root": root}))
-                if cmd not in gate.reused:
+                if cmd not in gate.reused and cmd not in gate.kept:
                     gate.ran.append((argv, gate.outcomes[cmd], str(log_path)))
                 if gate.outcomes[cmd] == "red":
                     break
@@ -253,6 +261,7 @@ class RunDocGate:
         return {**({} if self._is_primary(gate.root)
                    else {"repo": str(gate.root)}),
                 **({"reused": gate.reused} if gate.reused else {}),
+                **({"kept": gate.kept} if gate.kept else {}),
                 **({"older": gate.older} if gate.older else {}),
                 **({"left_out": list(gate.left_out)} if gate.left_out else {}),
                 **({"test_counts": gate.counts} if gate.counts else {}),
@@ -261,8 +270,9 @@ class RunDocGate:
 
     def _doc_gate_ran(self, gate: DocGateRun) -> str:
         """Each command by its outcome, then the runs whose greens stood for
-        the others, then the apps left out: the words of the line that shows
-        what the gate did not run."""
+        the others, then those whose results are from before a merge, then the
+        apps left out: the words of the line that shows what the gate did not
+        run."""
         by_outcome: dict[str, list[str]] = {}
         for argv, o, _ in gate.ran:
             by_outcome.setdefault(o, []).append(
@@ -281,6 +291,7 @@ class RunDocGate:
                 + "; ".join(f"{', '.join(names)} ({run})"
                             for run, names in by_run.items())]
                if gate.reused else [])
+            + ([self._gate_kept_said(gate.kept)] if gate.kept else [])
             + ([self._apps_left_said(gate.left_out)]
                if gate.left_out else []))
 
@@ -309,7 +320,9 @@ class RunDocGate:
         (`_selection_files`), the second empty: no writer names a test here.
         The paths are those that differ, in the whole repo, between `tree` and
         the tree of the suite's last full green, `tree` in the record, whose
-        run is `since`; `paths` counts them. That green counts from the run's
+        run is `since`; `paths` counts them. Of an app that a merge left as it
+        was, what that merge brought is none of them (`_green_with_origin`).
+        That green counts from the run's
         last sweep on (`_since_sweep`), as the tail takes one: a suite the
         sweep left red, or that no sweep took in, runs whole. `also` is the
         selection a red run made of the same command, whose paths join
@@ -327,7 +340,8 @@ class RunDocGate:
             return None, "no full green of it since the full test run"
         try:
             paths = {name for name, _ in
-                     every_changed_file(Path(repo), old, tree)}
+                     every_changed_file(Path(repo), self._green_with_origin(
+                         repo, component, old, green), tree)}
         except ValueError as e:
             return None, f"git could not compare it with {green['run']}'s: {e}"
         if also:
@@ -339,6 +353,19 @@ class RunDocGate:
         return {**self._selection_files(log_path, sorted(paths), (),
                                         component),
                 "paths": len(paths), "since": green["run"], "tree": old}, ""
+
+    def _selected_green(self, root: Path, component: str, own: dict,
+                        tree: str | None) -> dict | None:
+        """This gate's green `own` of a selection of `component`'s suite, where
+        it stands on `tree`: the one it ran on. That is also so of an app that
+        a merge left as it was, where the tree differs by what the merge
+        brought alone."""
+        if own["tree"] == tree:
+            return {**own, "why": "over a selection, on the same tree"}
+        repo = str(Path(root).resolve())
+        return self._before_merge(root, component, tree, own) \
+            if tree == self._green_with_origin(repo, component, own["tree"],
+                                               own) else None
 
     @staticmethod
     def _red_doc_selection(ds: dict) -> dict:
@@ -373,6 +400,7 @@ class RunDocGate:
                       rulings: list[tuple[Ruling, ResolvedTarget]],
                       log_file, log_path: Path, tree: str | None = None,
                       reused: dict[str, str] | None = None,
+                      kept: dict[str, str] | None = None,
                       counts: list[dict] | None = None,
                       over: DocSelecting | None = None,
                       listed: bool = False,
@@ -389,7 +417,9 @@ class RunDocGate:
         and the memory is the operator's. One an
         earlier green of this run stands for on `tree` (`_earlier_green`,
         the tail's rule) is not run either: its outcome is that run's, and
-        `reused` maps the command to the run. A `test` that ran adds to
+        `reused` maps the command to the run. Where that green is from before a
+        merge that left the app as it was, the outcome is `kept`, and `kept`
+        maps it. A `test` that ran adds to
         `counts` what its own output counted (`_test_counts`, D7).
 
         Given `over`, the gate's tests select (AIWF-345): a `test` no green
@@ -415,14 +445,17 @@ class RunDocGate:
         if over is not None and verb != "test":
             over = None
         if found is None and over is not None and cmd not in over.also \
-                and (own := over.greens.get(cmd)) and own["tree"] == tree:
-            found = {**own, "why": "over a selection, on the same tree"}
+                and (own := over.greens.get(cmd)):
+            found = self._selected_green(root, component, own, tree)
         if found is not None:
             log_file.write(f"$ {' '.join(argv)} → not run: "
                            f"{self._earlier_said(found)}\n")
-            if reused is not None:
-                reused[" ".join(argv)] = found["run"]
-            return found["outcome"]
+            before = found.get("before") and kept is not None
+            if before:
+                kept[cmd] = found["run"]
+            elif reused is not None:
+                reused[cmd] = found["run"]
+            return "kept" if before else found["outcome"]
         log_file.write(f"$ {' '.join(argv)}\n")
         given: tuple = ()
         if listed and verb == "test":

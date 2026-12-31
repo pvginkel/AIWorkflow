@@ -98,8 +98,9 @@ class RunGreens:
                                         f"{component}, changed since"}
         if tail:
             for old, g in self._since_sweep(repo, component, verb, rows):
-                if self._component_same(component, verb, repo, old, tree,
-                                        work_root):
+                if self._component_same(
+                        component, verb, repo, self._green_with_origin(
+                            repo, component, old, g), tree, work_root):
                     return {**g, "why": f"nothing of {component} changed "
                                         "since"}
         return None
@@ -120,7 +121,8 @@ class RunGreens:
         the one the sweep took from an earlier gate, on the sweep's. Nothing
         where no sweep of this run took the repo in, nor for a command it
         left red, or of an app it left out, which no gate has run green
-        since."""
+        since. An app that a merge left as it was has its own last run in that
+        one's place (`_kept_row`)."""
         sweep = self.state.get("gate_sweep") or {}
         swept = (sweep.get("trees") or {}).get(repo)
         if not swept:
@@ -128,6 +130,8 @@ class RunGreens:
         # the run that took this repo in, where a later one was made for
         # origin's commits in others (`_full_run_for_push`)
         since = (sweep.get("since") or {}).get(repo, sweep.get("run"))
+        if kept := self._kept_row(repo, component):
+            swept, since = kept["tree"], kept["run"]
         for g in rows:
             if (g.get("sweep") or 0) >= since:
                 yield g["tree"], g
@@ -211,7 +215,9 @@ class RunGreens:
         or else from each component's own, where every one stands. A red is
         never recorded, so never taken. None where nothing stands, and
         without a tree. The record: `outcome`, the `run` it came from, its
-        `log` (None for each component's own) and `why` it stands. `root` is
+        `log` (None for each component's own) and `why` it stands; and
+        `before` where it is no green of the merged tree, but the last result
+        of an app that a merge left as it was (`_before_merge`). `root` is
         the repo's own checkout, which names it whatever tree the gate runs
         in; `work_root`, where that tree is when it is elsewhere (a shared
         repo's worktree), lists its components. A component whose files
@@ -224,12 +230,13 @@ class RunGreens:
         away = self._held_elsewhere(work_root or root)
 
         def own(component: str | None) -> dict | None:
-            if component in away:
-                return self._green_elsewhere(root, component, verb,
-                                             away[component], work_root,
-                                             tail)
-            return self._green_of(root, component, verb, tree, work_root,
-                                  tail)
+            found = (self._green_elsewhere(root, component, verb,
+                                           away[component], work_root, tail)
+                     if component in away else
+                     self._green_of(root, component, verb, tree, work_root,
+                                    tail))
+            return self._before_merge(root, component, tree, found) \
+                if tail else found
         # the bare command ran the suites of another repo's files too
         found = own(component) if component is not None or not away else None
         if found is not None or component is not None:
@@ -239,7 +246,7 @@ class RunGreens:
         except Exception:   # kc cannot list them: nothing stands
             return None
         parts = [own(c) for c in components]
-        if not parts or None in parts:
+        if not parts or None in parts or any(p.get("before") for p in parts):
             return None
         whys = list(dict.fromkeys(p["why"] for p in parts))
         if len(whys) > 1 and "on the same tree" in whys:

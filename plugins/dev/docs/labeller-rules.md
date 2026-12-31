@@ -378,7 +378,8 @@ gate's record (`gates/P<id>_gate_<n>.json`), and on a stage's gate's record
   summaries' count.
 - `started_at` and `ended_at` come from the record. A sweep's result ended at the sweep's
   `ran_at` and started its `duration_s` before.
-- No Test Run comes of an app that a sweep left out, which has no result, of `nothing_ran`, of
+- No Test Run comes of an app that a sweep left out, which has no result, of one that a merge left as an
+  earlier sweep had it, whose results are in the record's `kept` and not in its `results`, of `nothing_ran`, of
   a sweep result marked `reused`, of one that a sweep made again in some repos alone (`since`)
   kept from an earlier sweep, whose folder its `log` lies in, of a gate's `spec_check`,
   `migration_check`, `waived` or `covered` entries, or of a record with no count: the gates

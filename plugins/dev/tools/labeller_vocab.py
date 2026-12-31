@@ -68,7 +68,9 @@ _UNIT_OUTCOME = (
     ("nothing_ran", "Nothing ran", "A gate or sweep in which no command ran a check: neither "
                                    "green nor red."),
     ("left_out", "Left out", "A gate or sweep with no command to run, since every app of its "
-                             "repositories was left out: the slice had changed none of them."),
+                             "repositories was left out, as one the slice had not changed, or "
+                             "stayed as an earlier sweep had it, as one that a merge did not "
+                             "touch."),
     ("complete", "Complete", "An older completion consult: the plan describes no outstanding "
                              "work."),
     ("appended", "Appended", "An older completion consult that appended phases for "

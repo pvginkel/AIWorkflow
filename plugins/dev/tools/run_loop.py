@@ -185,6 +185,7 @@ from run_sweep import RunSweep  # noqa: E402
 from run_sweep_apps import RunSweepApps  # noqa: E402
 from run_sweep_command import RunSweepCommand  # noqa: E402
 from run_sweep_fixer import RunSweepFixer  # noqa: E402
+from run_sweep_merge import RunSweepMerge  # noqa: E402
 from run_sweep_owed import RunSweepOwed  # noqa: E402
 from run_sweep_rerun import RunSweepRerun  # noqa: E402
 from run_sweep_rows import RunSweepRows  # noqa: E402
@@ -214,8 +215,8 @@ class RunLoop(RunState, RunRepos, RunOrigin, RunRulings, RunExtraApps, RunPlan, 
               RunLanded, RunWorktrees, RunMerge, RunRedGate, RunMeasurement, RunOnBase,
               RunGateFixer, RunRefactoring, RunSliceReview, RunReviewDiffs, RunFixPhases,
               RunReviewQuestion, RunAppendedPhases, RunReport, RunSweep, RunSweepApps,
-              RunLeftOut, RunSweepOwed, RunSweepCommand, RunSweepRerun, RunSweepRows,
-              RunSweepFixer, RunDeliveryReds,
+              RunLeftOut, RunSweepMerge, RunSweepOwed, RunSweepCommand, RunSweepRerun,
+              RunSweepRows, RunSweepFixer, RunDeliveryReds,
               RunDeliveryMeasurement, RunDelivery, RunPushOrigin, RunAcceptance, RunCriteria,
               RunPushCheck, RunGithub, RunDocs, RunDocsLanding, RunDocDiffs, RunDiffSections,
               RunDocGate, RunWrapUp, RunWrapUpSession, RunWrapUpGate, RunWrapUpRed,
@@ -291,6 +292,11 @@ class RunLoop(RunState, RunRepos, RunOrigin, RunRulings, RunExtraApps, RunPlan, 
         self._elsewhere: dict[str, tuple[bytes, dict[str, Path]]] = {}
         self._looked_on: dict[tuple[str, str, str],
                               tuple[str, str] | None] = {}
+        # (repo, the commit an app last ran on, that of the merge it was left
+        # as it was over, a tree of a green of it) → that tree with what origin
+        # brought between the two (`_green_with_origin`), which a gate asks for
+        # every command.
+        self._laid_on: dict[tuple[str, str, str, str], str] = {}
         # phase id → the merge base `_merge_base` last answered for it, so a
         # move between two reads is logged; this run's alone, never state.
         self._merge_bases: dict[str, str] = {}

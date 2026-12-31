@@ -165,7 +165,8 @@ slice.
 repo of the run, every phase merged on it, as a fresh phase's start does
 ([run-phase.md](run-phase.md) § The per-phase round, *Fetch*): a rebase, or a merge in a shared
 repo. It runs `kc project setup` in each repo that took one, since origin's commits may have changed
-what the repo installs, and the full test run is made again there. It does so
+what the repo installs, and the full test run is made again there, of which apps in a repo with several
+[run-tail.md](run-tail.md) § Full test run says. It does so
 
 - before a full test run and before each push;
 - **while it waits for the lease**: once the first attempt has found it taken, and every five
@@ -542,7 +543,8 @@ commits in, and no other repo of the run. A fix in the spec repo has no part in 
 a run's in this:
 
 - **There is no full test run.** Origin is taken in whatever `take_origin` says, since nobody else
-  would, before the first gate and before each push, and the gate runs again over what it brought.
+  would, before the first gate and before each push, and the gate runs again over what it brought, but for
+  an app that the full test run left out ([run-tail.md](run-tail.md) § The gates after the full test run).
 - **The driver delivers in every project**, by the commands it names or a plain push, also where the
   plan had the slice delivered by hand. There is no session behind the push to do it.
 - **A red is run once more on the same tree**, and one that comes back is held against the commit

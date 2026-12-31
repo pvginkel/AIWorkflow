@@ -332,7 +332,8 @@ def test_the_gate_before_the_push_is_told_with_what_it_left_out():
         a.gate(role="delivery-gate", stem="delivery_gate")
         [row] = delivery_told._told_gates(a.r)
         assert row.endswith("delivery_gate_r1.log; not run, and no green: "
-                            "root, projects, docs, of which nothing changed")
+                            "root, projects, docs, of which the slice "
+                            "changed nothing")
 
 
 def test_the_dashboard_has_no_test_run_of_a_left_out_app():

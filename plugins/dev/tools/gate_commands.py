@@ -83,7 +83,8 @@ REPO_LINT_ARGV = ["kc", "project", "lint"]
 # after it record it — and as a sweep row renders it.
 GATE_OUTCOME_LABELS = {"green": "GREEN", "red": "RED",
                        "nothing_ran": "nothing ran",
-                       # every app left out, none of which the slice changed
+                       # every app left out, none of which the slice changed, or
+                       # as an earlier run had it, none of which a merge touched
                        "left_out": "left out",
                        # a sweep `test` row a gate ruling covers: not run
                        "waived": "WAIVED",

@@ -71,7 +71,8 @@ class RunWrapUpRed:
         the push on every entry owed. It goes on record in `base_reds`, to be
         settled with the stage (`_wrap_up_decide`), as `noted` where the full
         run noted every test of it, as `left_out` where that run left its app
-        out, and with the repos that `moved` since that run, any of which can
+        out, and with the repos that `moved` since that run, or since the last
+        one of an app that a merge left as it was, any of which can
         have made it. Returns the log of the run without them."""
         cmd, name = runs[-1]["cmd"], root.name
         component, verb = gate_cmd_key(cmd.split())
@@ -107,7 +108,7 @@ class RunWrapUpRed:
             red_on_base(self._wrap_up_tree(cmd, run), *noted) in MAYBE_OLDER
             for run in reds)
         head = self.git("rev-parse", base, root=root)
-        moved = self._moved_since_sweep({
+        moved = self._moved_since_it_ran(root, component, {
             **self._sweep_heads(self._sweep_targets()), str(root): head})
         wu.setdefault("base_reds", []).append({
             "repo": str(root), "cmd": cmd, "head": head,

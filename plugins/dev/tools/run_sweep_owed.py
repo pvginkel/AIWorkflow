@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Whether the full test run has to be made, or made again: for a red that was seen to, for
-origin's commits taken in since, which stand on its record, for a waiver withdrawn, or for an app
-that it left out and the plan names by now; in which repos, and why.
+origin's commits taken in since, which stand on its record, for a waiver withdrawn, for an app
+that it left out and the plan names by now, or for a red of an app that a merge left as it was and
+that no ruling covers any more; in which repos, and why.
 
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
@@ -69,11 +70,14 @@ class RunSweepOwed:
         nothing: it is made again once a HEAD moved, in case something runs
         now; one that left every app out had nothing to run, and stands. And
         one is made again for a red the wrap-up's gate met once a
-        base had moved since it (`_owe_full_run`), and for an app it left out
-        that the plan names by now (`_asked_since`)."""
+        base had moved since it (`_owe_full_run`), for an app it left out
+        that the plan names by now (`_asked_since`), and for a red that a
+        ruling no longer covers in an app that a merge left as it was
+        (`_kept_open`)."""
         sweep = self.state.get("gate_sweep")
         if not sweep or self._unruled_waivers(sweep) \
-                or sweep.get("red_since") or self._asked_since():
+                or sweep.get("red_since") or self._asked_since() \
+                or self._kept_open(sweep):
             return True
         reds = {repo for row in self._sweep_reds(sweep)
                 for repo in (row["repo"], red_run.home(row))}
@@ -93,11 +97,12 @@ class RunSweepOwed:
 
     def _sweep_reds(self, sweep: dict) -> list[dict]:
         """The rows of a full test run still red as the plan's rulings and the
-        noted reds leave them now (`_ruled_rows`)."""
-        rows = sweep.get("results") or []
-        return [row for row, (outcome, _) in zip(
-                    rows, self._ruled_rows(rows, sweep.get("commits")),
-                    strict=True) if outcome == "red"]
+        noted reds leave them now (`_ruled_rows`), those of an app that a merge
+        left as it was among them, each on the commit it ran on."""
+        return [row for rows, commits in self._rows_on_record(sweep)
+                for row, (outcome, _) in zip(
+                    rows, self._ruled_rows(rows, commits), strict=True)
+                if outcome == "red"]
 
     def _note_origin(self, root: Path) -> bool:
         """Origin's commits about to be taken into the base of `root`, on the
@@ -188,6 +193,9 @@ class RunSweepOwed:
         if self._asked_since():
             return ("The plan has an app run that full test run "
                     f"{prev.get('run')} left out")
+        if self._kept_open(prev) and not self._unruled_waivers(prev):
+            return ("No ruling covers a red any more in an app that full test "
+                    f"run {prev.get('run')} left as it was")
         moved = [Path(repo).name for repo in self._moved_since_sweep(heads)]
         if moved:
             return (f"The tree moved in {', '.join(moved)} since full test run "
@@ -202,14 +210,16 @@ class RunSweepOwed:
         return any(sweep_row_outcome(row) == "waived"
                    and self._covering(gates, row["repo"],
                                       row["component"]) is None
-                   for row in sweep.get("results", []))
+                   for rows, _ in self._rows_on_record(sweep) for row in rows)
 
     def _full_run_for_push(self) -> bool:
         """The full test run as the push needs it: made again in each repo
         origin's commits came into since (`_note_origin`), by the driver's
         take or at the start of a phase, and for a repo with no manifest that
         holds another's component, that component's suites; and for each app
-        that it left out and the plan names by now. Every other repo's rows stand: what
+        that it left out and the plan names by now. Where a project says what
+        its apps use, it is of those that origin's commits touch
+        (`_apps_again`). Every other repo's rows stand: what
         the slice wrote there since has the gates it was merged through and
         Delivery's, and PilotDeploy's origin moves with every green build of
         PilotApp's, whose suites have nothing to say of it. True where the run
@@ -223,7 +233,8 @@ class RunSweepOwed:
         came = set(sweep.get("origin_since") or ()) & heads.keys()
         if came:
             sweep = self._sweep_aside(
-                lambda: self._run_gate_sweep(targets, heads, only=came))
+                lambda: self._run_gate_sweep(targets, heads, only=came,
+                                             origin=True))
         return not self._sweep_reds(sweep)
 
     def _sweep_aside(self, made: Callable[[], dict]) -> dict:

@@ -6,6 +6,7 @@ One of the modules of Delivery (delivery.py), each of which takes the `RunLoop` 
 `loop`. Stdlib only.
 """
 
+from collections.abc import Iterable
 from pathlib import Path
 
 import check_table
@@ -28,6 +29,7 @@ from delivery_red_build import _red_left, _reds
 from delivery_repos import _going, _held_back, _out_there, _repos, _standing
 from delivery_rollouts import _broken, _unseen
 from delivery_rounds import NO_FOLLOW, by_driver
+from gate_commands import gate_cmd_key
 from tail_prompts import (
     DELIVERED_BARE_BLOCK,
     DELIVERED_BEFORE,
@@ -49,6 +51,7 @@ from tail_prompts import (
     DELIVERED_WAITS,
     DELIVERY_CHECK_ROW,
     DELIVERY_CHECKS_BLOCK,
+    DELIVERY_GATE_KEPT,
     DELIVERY_GATE_LEFT_OUT,
     DELIVERY_GATE_ROW,
     DELIVERY_GATES_BLOCK,
@@ -163,7 +166,19 @@ def _told_gates(loop) -> list[str]:
                 log=loop.slice_dir / f"delivery_gate_r{row['round']}.log")
             + (DELIVERY_GATE_LEFT_OUT.format(apps=", ".join(row["left_out"]))
                if row.get("left_out") else "")
+            + (DELIVERY_GATE_KEPT.format(cmds=_by_component(row["kept"]))
+               if row.get("kept") else "")
             for repo, row in sorted(last.items())]
+
+
+def _by_component(cmds: Iterable[str]) -> str:
+    """The gate commands `cmds` as each component with its verbs."""
+    verbs: dict[str, list[str]] = {}
+    for cmd in cmds:
+        component, verb = gate_cmd_key(cmd.split())
+        verbs.setdefault(component, []).append(verb)
+    return ", ".join(f"{component} ({', '.join(ran)})"
+                     for component, ran in verbs.items())
 
 
 def _out(rounds: list[dict]) -> tuple[dict[str, list[dict]], set, set]:

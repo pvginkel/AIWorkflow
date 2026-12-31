@@ -354,7 +354,9 @@ review, not a cost. Then:
   on one tree, and never takes a green by this rule. So a green counts here from the last full test run
   of that repo on: one that run ran or took, or one a gate after it ran. A suite it left red is run
   again. An app it left out is not tested against the change. It has no green, and stays out until
-  something of it changes ([run-tail.md](run-tail.md) § The gates after the full test run). Where git no
+  something of it changes. One that a merge left as it was counts from the last run that ran it, and what
+  it takes is no green of the merged tree ([run-tail.md](run-tail.md) § The gates after the full test
+  run). Where git no
   longer has the tree, and in a repo the full test run never took in, everything runs. A component
   whose files another repo holds goes by that repo's tree. A change that is no one component's counts
   for every component of the root app, which in a repo of one app is every component: one to the repo's

@@ -22,7 +22,8 @@ sessions' commits come the whole time, and a verdict is all there is to go by.
 
 **What was pushed from here is in git's own log of origin's branch** (`pushes`):
 each push out of a checkout is a line of it, whoever made it. What came there by
-a fetch was pushed elsewhere, and is origin's.
+a fetch was pushed elsewhere, and is origin's: `brought` tells what of a base
+that is, over a stretch of its history.
 
 Everything here takes the `RunLoop` it works for as `loop`, and reaches the
 driver through its methods alone (loop_errors.py says why). Stdlib only.
@@ -186,6 +187,11 @@ def own(loop, root: Path, found: bool = True) -> set[str]:
     pass delivers, the pass's alone."""
     if loop._pass_repos is not None:
         return {sha for sha, _ in loop._pass_repos[str(root)]["commits"]}
+    return _of_the_run(loop, root, found)
+
+
+def _of_the_run(loop, root: Path, found: bool = True) -> set[str]:
+    """`own`, also while the fixes pass delivers."""
     here = Path(root).resolve()
     out = shas(loop, root, [at for at in made(loop) if found or not at.found])
     docs = loop.state.get("doc_phase") or {}
@@ -223,21 +229,23 @@ def _began(loop) -> float:
         return 0
 
 
-def pushes(loop, root: Path, base: str) -> list[Push]:
+def pushes(loop, root: Path, base: str, since: str | None = None
+           ) -> list[Push]:
     """The pushes made to origin's `base` out of this checkout since the slice
-    has something there, the first one first, whoever made them. What a clone
-    elsewhere pushed is not among them, nor a push to a bare URL, of which git
-    keeps no line. The log goes back over every slice before this one: it is
-    read down to the first commit that the slice's stands on, or, where no
-    phase made anything there, to when the run began."""
+    has something there, or since the commit `since`, the first one first,
+    whoever made them. What a clone elsewhere pushed is not among them, nor a
+    push to a bare URL, of which git keeps no line. The log goes back over
+    every slice before this one: it is read down to the first commit that the
+    slice's stands on, or, where no phase made anything there, to when the run
+    began."""
     rows = [line.split("\x1f") for line in loop.git(
         "log", "-g", "--date=unix", "--format=%H%x1f%gd%x1f%gs",
         f"refs/remotes/origin/{base}", root=root, check=False).splitlines()
         if line.count("\x1f") == 2]
-    start, since, out = loop._slice_start(root), _began(loop), []
+    start, began, out = since or loop._slice_start(root), _began(loop), []
     for n, (sha, at, how) in enumerate(rows):
         if loop.git_ok("merge-base", "--is-ancestor", sha, start, root=root) \
-                if start else float(at.rpartition("{")[2].rstrip("}")) < since:
+                if start else float(at.rpartition("{")[2].rstrip("}")) < began:
             break
         if how == "update by push":
             out.append(Push(rows[n + 1][0] if n + 1 < len(rows) else None,
@@ -252,10 +260,10 @@ def carried(loop, root: Path, push: Push) -> list[str]:
                     check=False).split()
 
 
-def sent(loop, root: Path, base: str) -> set[str]:
+def sent(loop, root: Path, base: str, since: str | None = None) -> set[str]:
     """Every commit that a push out of this checkout took to origin's `base`
-    since the run began."""
-    return {sha for push in pushes(loop, root, base)
+    since the run began, or since the commit `since`."""
+    return {sha for push in pushes(loop, root, base, since)
             for sha in carried(loop, root, push)}
 
 
@@ -274,6 +282,73 @@ def beyond(loop, root: Path, base: str, known: Iterable[str]) -> Push | None:
     out = [sha for sha in there if sha in ours]
     return Push(loop.git("rev-parse", f"{out[-1]}^", root=root), out[0]) \
         if out else None
+
+
+# -- what origin brought --------------------------------------------------------
+
+def brought(loop, root: Path, was: str, now: str) -> list[tuple[str, str]]:
+    """What came into the base of `root` from origin between its commits `was`
+    and `now`, whoever took it in, as pairs of commits that differ by it, the
+    oldest first: what others made. What of the slice's is on origin by then is
+    not among it, by the run's record and, where no other session works in the
+    checkout, by what was pushed out of that. Empty where the run has no base
+    there, or that none on origin. ValueError where git cannot say, and where
+    one merge on origin holds commits of both."""
+    here = Path(root).resolve()
+    base = next((base for key, base in (loop.state.get("bases") or {}).items()
+                 if Path(key).resolve() == here), None)
+    ref = f"refs/remotes/origin/{base}"
+    if base is None or not loop.git_ok("rev-parse", "--verify", "--quiet", ref,
+                                       root=root):
+        return []
+    fork = loop.git("merge-base", ref, now, root=root, check=False)
+    start = fork and loop.git("merge-base", was, fork, root=root, check=False)
+    if not start:
+        raise ValueError(f"git finds no commit that {was[:12]}, {now[:12]} "
+                         f"and origin/{base} have in common")
+    new = loop.git("rev-list", fork, f"^{was}", root=root).split()
+    ours = _known(loop, root, base, was, new)
+    if ours:
+        return _others(loop, root, was, fork, ours)
+    return [(start, fork)] if new else []
+
+
+def _known(loop, root: Path, base: str, was: str, among: list[str]
+           ) -> set[str]:
+    """Those of the commits `among`, which origin's `base` has over `was`, that
+    are the slice's."""
+    if not among:
+        return set()
+    its = _of_the_run(loop, root).union(
+        sha for key, info in (loop._pass_repos or {}).items()
+        if Path(key).resolve() == Path(root).resolve()
+        for sha, _ in info["commits"])
+    ours = same(loop, root, its, among)
+    if not loop._is_shared(root):
+        ours |= sent(loop, root, base, since=was).intersection(among)
+    return ours
+
+
+def _others(loop, root: Path, was: str, fork: str, ours: set[str]
+            ) -> list[tuple[str, str]]:
+    """`brought` where origin has commits of the slice's too, `ours`: along the
+    line that origin's branch went, each stretch that others made."""
+    out: list[tuple[str, str]] = []
+    for line in loop.git("rev-list", "--first-parent", "--reverse", "--parents",
+                         fork, f"^{was}", root=root).splitlines():
+        sha, parent = line.split()[:2]
+        new = set(loop.git("rev-list", "--no-merges", sha, f"^{parent}",
+                           f"^{was}", root=root).split()) or {sha}
+        if new <= ours:
+            continue
+        if new & ours:
+            raise ValueError(f"the merge {sha[:12]} on origin holds commits of "
+                             "the slice's and of others alike")
+        if out and out[-1][1] == parent:
+            out[-1] = (out[-1][0], sha)
+        else:
+            out.append((parent, sha))
+    return out
 
 
 # -- the commits nobody reported -----------------------------------------------

@@ -21,6 +21,7 @@ from gate_commands import GATE_OUTCOME_LABELS, SWEEP_VERBS, kc_outcome
 from gate_output import _file_size, _last_line, _test_counts
 from kc_environment import kill_text, killed_containers, oom_killed_bailout, unavailable_tool
 from loop_errors import Bailout
+from run_left_out import LeftOut
 
 
 @dataclass
@@ -37,11 +38,12 @@ class SiblingGateRun:
     at: dict | None                 # the caller's: the command it is on
     tree: str | None = None         # the tree of the branch
     reused: dict[str, str] = field(default_factory=dict)    # a command: its run
+    kept: dict[str, str] = field(default_factory=dict)  # `DocGateRun.kept`
     # (argv, outcome, log) of each command that ran
     ran: list[tuple[list[str], str, str]] = field(default_factory=list)
     outcomes: list[str] = field(default_factory=list)       # of every command
     # `_still_left_out`
-    left_out: dict[str, list[str]] = field(default_factory=dict)
+    left_out: dict[str, LeftOut] = field(default_factory=dict)
     counts: list[dict] = field(default_factory=list)        # `_test_counts`
 
 
@@ -135,7 +137,8 @@ class RunWrapUpGate:
         command an earlier green of this
         run stands for on the branch's tree (`_earlier_green`, by the tail's
         rule: none of the component's files changed since the last sweep,
-        AIWF-313) is not run, the row's `reused` naming the run; nor is an app
+        AIWF-313) is not run, the row's `reused` naming the run, or `kept` where
+        it is from before a merge that left the app as it was; nor is an app
         that sweep left out, while nothing of it changed (`_still_left_out`),
         which the row's `left_out` names. A red a driver
         ruling accepts is not red, nor is one of a cexec tool this pod has not
@@ -179,15 +182,17 @@ class RunWrapUpGate:
             self._note_greens(root, gate.tree, gate.ran, f"{role} r{n}")
             self.git("checkout", base, root=root)
         duration_s = int(time.monotonic() - t0)
-        outcome = ("red" if "red" in gate.outcomes
-                   else "green" if "green" in gate.outcomes
-                   else "left_out" if gate.left_out and not gate.outcomes
+        seen = set(gate.outcomes) - {"kept"}
+        outcome = ("red" if "red" in seen
+                   else "green" if "green" in seen
+                   else "left_out" if (gate.left_out or gate.kept) and not seen
                    else "nothing_ran")
         tail = _last_line(log_path)
         row = self._record(None, role, n, outcome, tail, None, duration_s,
                            extra={"repo": str(root),
                                   **({"reused": gate.reused}
                                      if gate.reused else {}),
+                                  **({"kept": gate.kept} if gate.kept else {}),
                                   **({"older": older} if older else {}),
                                   **({"left_out": list(gate.left_out)}
                                      if gate.left_out else {}),
@@ -197,6 +202,8 @@ class RunWrapUpGate:
         self._keep_gate(role, row, log_path)
         self.log(f"{label} gate #{n} → {GATE_OUTCOME_LABELS[outcome]} "
                  f"({duration_s}s) "
+                 + (f"{self._gate_kept_said(gate.kept)} — "
+                    if gate.kept else "")
                  + (f"{self._apps_left_said(gate.left_out)} — "
                     if gate.left_out else "") + tail[:120])
         return outcome != "red", str(log_path)
@@ -247,8 +254,9 @@ class RunWrapUpGate:
         if found is None:
             return None
         log_file.write(f"$ {cmd} → not run: {self._earlier_said(found)}\n")
-        gate.reused[cmd] = found["run"]
-        return found["outcome"]
+        before = found.get("before")
+        (gate.kept if before else gate.reused)[cmd] = found["run"]
+        return "kept" if before else found["outcome"]
 
     def _wrap_up_gate_cmd(self, gate: SiblingGateRun, argv: list[str],
                           verb: str, component: str, log_file) -> str:

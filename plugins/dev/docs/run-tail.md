@@ -103,6 +103,38 @@ those, of each that anything changed since, origin's commits among it, and of th
 made for. By the slice's diff alone a red would go off the record: a red phase may have changed
 nothing, and the wrap-up's gate can meet a red of the base's in an app that was left out.
 
+**Where the project says which libraries its apps use**
+([project-contract.md](project-contract.md) § The libraries an app uses), **a run made again for
+origin's commits is of the apps that these touch, and of no other** (`run_sweep_merge.py`). The
+operator's rule: a change of an unrelated app needs no full test of the slice's again.
+
+| An app of such a repo | In the run made again for origin's commits |
+|---|---|
+| the run before had it, and origin brought a change of a file of its own or of a library it uses | runs whole |
+| the run before had it, and origin brought neither | **stays as it was**: it keeps the rows it has, with the run and the commit they are of. What the slice changed of it since is for the gate before the push |
+| the run before left it out, and only origin changed it since, or a library it uses | stays left out |
+| the run before left it out, and the slice changed it since, or the plan names it by now | runs whole |
+
+- **It is held against what the app last ran on**, so that a second merge misses nothing of the first.
+  What origin brought is told by the commits, whoever took them in: what of the slice's own is on
+  origin by then is not among it.
+- **A repo's first run for origin's commits** is of the slice's apps, and an app that came into being
+  with the merge is none of those. One that has other components by now than its rows are of runs whole.
+- **A component whose files another repo holds** has them for its app's own: origin's commits there have
+  the whole app run, and an app that was left out stays out.
+- **A run made again for anything else has the apps that the one before it ran**, origin's commits in it
+  or not, and adds none that origin alone changed. One that a merge left as it was stays so, until
+  something of it or of a library it uses changes. It runs where what the run is made for is its own: a
+  waiver withdrawn, a red that no ruling covers any more, a red that the wrap-up's gate met.
+- **An app that stays as it was is not green on the merged tree, and nothing has it as that.** It is in
+  the record's `kept`, with rows that are none of this run's, and the log, the history, the slice review
+  and Acceptance have it by name as not tested on the merged tree, with the run and the commit that its
+  results are of. A red that was noted on it stays noted on that commit. A merge that touches no app
+  of the slice's leaves such a record too, with nothing run.
+- **Where the driver cannot tell, it goes by the rule above**, and the log says why: the project's
+  answer cannot be had, a phase worked there whose commits are not on record, a merge on origin holds
+  commits of the slice's and of others alike, or the run began on a plugin that left no app out.
+
 **A row.** Every run takes, row by row, a green that an earlier gate recorded on the row's tree
 ([run-phase.md](run-phase.md) § The per-phase round, *A green the driver ran*). A command kc says
 ran nothing is `nothing ran`, no red and no green. One whose tool the environment has not got is
@@ -507,13 +539,22 @@ whole. Delivery's gates are counted over every repo, `delivery_gate_r<N>.log`.
 **An app that the full test run left out stays out while nothing of it changed** since the tree it was
 left out on (`run_left_out.py`). The gate's log and its history row name it.
 
-- After any change of it, one of text alone among them, every component of it runs, but for what a gate
+- What origin brought is no such change where the project says which libraries its apps use, above all in
+  the fixes pass, which takes origin in and makes no full test run. Where nobody can tell what origin
+  brought or what the apps use, it is one, and the log says why.
+- After any other change of it, one of text alone among them, every component of it runs, but for what a gate
   had green since. None has a green from before: the full test run took none for it.
 - Nothing takes it for green: no bare command from its components, no selection as the green it counts
   from. It is no red, and no "nothing ran" either.
 - One of its components that runs from the repo's root is a gate's for a file that no app's folder holds
   ([run-phase.md](run-phase.md) § The per-phase round), and then runs by itself.
 - Where git cannot say what changed since, no app is left out.
+
+**Of an app that a merge left as it was, such a gate runs what it would have run with no merge**: what
+the slice changed of it since its own last run, over the paths that the slice changed. The rest is not
+run and is no green either: the log and the history row (`kept`) have its results as those of a run from
+before the merge, and a gate that ran nothing beside them says `left out`. What origin brings after the
+run that left it so is a change to the gate as any.
 
 **A project can have them run a selection of its tests** (`[doc_gate] selection`, off by default,
 AIWF-345, [project-contract.md](project-contract.md) § A selection at the gates after the full test
@@ -524,7 +565,8 @@ and the wrap-up's gate in another repo than the primary, keep the full suites.
   components it runs, its `lint` and its `build` do not change, and a component none of whose files
   changed still takes its green.
 - **What it selects by** is `DEV_CHANGED_FILES`, the paths that differ between the gate's tree and
-  the tree of that suite's last full green since the full test run, and an empty `DEV_NAMED_TESTS`.
+  the tree of that suite's last full green since the full test run, but for what a merge brought that
+  left the suite's app as it was, and an empty `DEV_NAMED_TESTS`.
 - **A suite runs whole** where it has no such green, one the full test run left red above all, where
   another repo holds its component's files, and where git cannot compare the trees. Its green is a
   full one, and the next selection starts from it.

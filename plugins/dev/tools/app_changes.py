@@ -51,13 +51,27 @@ def libraries(root: Path) -> dict[str, tuple[str, ...]] | None:
     none. NoAnswer where the command gives no answer to go by, and where that
     file does not load, so that nobody can tell whether it names one."""
     root = Path(root).resolve()
+    command = _command(root)
+    return _ask(root, command) if command else None
+
+
+def says(root: Path) -> bool:
+    """Whether the project at `root` names such a command, which is not asked
+    here. True too where nobody can tell, which `libraries` then says."""
+    try:
+        return _command(Path(root)) is not None
+    except NoAnswer:
+        return True
+
+
+def _command(root: Path) -> str | None:
+    """The command that the `.aiworkflowrc` at `root` names, None for none."""
     if not project_config.config_path(root).is_file():
         return None
     try:
-        command = project_config.load(root).app_libraries
+        return project_config.load(root).app_libraries or None
     except project_config.ConfigError as e:
         raise NoAnswer(f"the .aiworkflowrc there does not load: {e}") from None
-    return _ask(root, command) if command else None
 
 
 def _ask(root: Path, command: str) -> dict[str, tuple[str, ...]]:

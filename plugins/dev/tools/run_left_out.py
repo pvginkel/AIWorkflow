@@ -2,7 +2,8 @@
 """An app that the full test run left out: whether it still is, for the gates after that run;
 what has it run after all; and that nothing takes it for green.
 
-Which apps a run leaves out is run_sweep_apps.py's.
+Which apps a run leaves out is run_sweep_apps.py's, and what of an app origin alone changed
+run_sweep_merge.py's.
 
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
@@ -10,12 +11,19 @@ and its other parts through `self`.
 
 from collections.abc import Collection, Iterable, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 import kc_environment
 import loop_git
 from gate_commands import touched_components
 from loop_errors import Bailout
 from repo_apps import ROOT_APP, RepoApps, app_of
+
+
+class LeftOut(NamedTuple):
+    """An app that a gate after the full test run leaves out (`_still_left_out`)."""
+    parts: list[str]        # its components that the gate would run
+    origins: bool = False   # origin changed it since, and nothing else did
 
 
 class RunLeftOut:
@@ -40,28 +48,47 @@ class RunLeftOut:
         return by_repo
 
     @staticmethod
-    def _apps_left_said(left: dict[str, list[str]]) -> str:
+    def _left_out_on(sweep: dict, root: Path | str) -> str:
+        """The tree of the repo at `root` that the full test run `sweep` was
+        on, which its left-out apps are held against. ValueError where its
+        record has none."""
+        was = (sweep.get("trees") or {}).get(str(Path(root).resolve()))
+        if not was:
+            raise ValueError(f"full test run r{sweep.get('run')} kept no tree "
+                             "of it")
+        return was
+
+    @staticmethod
+    def _apps_left_said(left: dict[str, LeftOut]) -> str:
         """The apps `left` out of a gate, as its closing line names them."""
-        return ("left out, nothing changed since the full test run: "
-                + ", ".join(left))
+        same = [app for app, out in left.items() if not out.origins]
+        origins = [app for app, out in left.items() if out.origins]
+        return "; ".join(filter(None, (
+            f"left out, nothing changed since the full test run: "
+            f"{', '.join(same)}" if same else "",
+            f"left out, only origin changed them since the full test run: "
+            f"{', '.join(origins)}" if origins else "")))
 
     def _ran_whole(self) -> bool:
-        """Whether the full test run on record left no app out, so that a
-        dispatch may say that it is of every suite."""
-        return not (self.state.get("gate_sweep") or {}).get("left_out")
+        """Whether the full test run on record left no app out, and none as an
+        earlier one had it, so that a dispatch may say that it is of every
+        suite."""
+        sweep = self.state.get("gate_sweep") or {}
+        return not (sweep.get("left_out") or sweep.get("kept"))
 
     def _drop_sweep(self) -> None:
         """The full test run taken off the record, to be made again on a tree
         that did not move. Of a repo with several apps the next one still has
         to know which this one ran, so that is kept (`sweep_dropped`)."""
         sweep = self.state.get("gate_sweep") or {}
-        if self.state.get("by_app") and (sweep.get("left_out") or any(
-                app_of(row["component"]) != ROOT_APP
-                for row in sweep.get("results") or ())):
+        if self.state.get("by_app") and (
+                sweep.get("left_out") or sweep.get("kept") or any(
+                    app_of(row["component"]) != ROOT_APP
+                    for row in sweep.get("results") or ())):
             self.state["sweep_dropped"] = {
                 key: sweep[key] for key in (
-                    "run", "commits", "trees", "left_out", "origin_since",
-                    "red_since") if key in sweep}
+                    "run", "commits", "trees", "left_out", "kept",
+                    "origin_since", "red_since") if key in sweep}
         self.state["gate_sweep"] = None
 
     def _sweep_before(self) -> dict:
@@ -77,13 +104,16 @@ class RunLeftOut:
         """The apps of the repo at `root` of which something changed between
         the full test run `sweep` and `tree`, text alone too. ValueError or a
         Bailout where git cannot say."""
-        was = (sweep.get("trees") or {}).get(str(apps.root))
-        if not was:
-            raise ValueError(f"full test run r{sweep.get('run')} kept no tree "
-                             "of it")
+        return self._apps_from(root, apps, self._left_out_on(sweep, root),
+                               self._left_out_rows(sweep, root), tree)
+
+    def _apps_from(self, root: Path, apps: RepoApps, was: str,
+                   rows: Iterable[dict], tree: str) -> set[str]:
+        """The apps of the repo at `root` of which something differs between
+        the trees `was` and `tree`, and those of the left-out `rows` for which
+        it does in another repo."""
         return self._apps_between(root, apps, was, tree) | {
-            row["app"] for row in self._left_out_rows(sweep, root)
-            if self._held_moved(row)}
+            row["app"] for row in rows if self._held_moved(row)}
 
     def _held_moved(self, row: dict,
                     among: Collection[str] | None = None) -> bool:
@@ -95,21 +125,26 @@ class RunLeftOut:
                    if among is None or repo in among)
 
     def _still_left_out(self, root: Path, components: dict[str, Path],
-                        tree: str | None) -> dict[str, list[str]]:
+                        tree: str | None) -> dict[str, LeftOut]:
         """What a gate after the full test run leaves out of the repo at
         `root`, on `tree`, each app with its components: an app that run left
-        out, while nothing of it changed since. After any change of it none
-        of its components has a green to stand on, and all of them run. One
-        that runs from the repo's root is a gate's all the same for a file
-        that is no app's, and runs by itself then (`touched_components`)."""
+        out, while nothing of it changed since, or nothing but what origin
+        brought where the project says what its apps use
+        (`_left_out_but_for_origin`). After any other change of it none of its
+        components has a green to stand on, and all of them run. One that runs
+        from the repo's root is a gate's all the same for a file that is no
+        app's, and runs by itself then (`touched_components`)."""
         sweep = self.state.get("gate_sweep") or {}
         rows = self._left_out_rows(sweep, root)
         if not rows or tree is None:
             return {}
         apps = RepoApps(components, root)
         try:
-            changed = self._apps_since(sweep, root, apps, tree)
-            was = sweep["trees"][str(apps.root)]
+            was, stood = self._left_out_but_for_origin(sweep, root)
+            changed = self._apps_from(root, apps, was, stood, tree)
+            origins = (set() if was == self._left_out_on(sweep, root)
+                       and stood == rows
+                       else self._apps_since(sweep, root, apps, tree))
             touched, _ = touched_components(
                 components, apps.root,
                 "\n".join(loop_git.changed_names(apps.root, was, tree)), "",
@@ -121,24 +156,27 @@ class RunLeftOut:
                      "the driver cannot tell what changed since the full test "
                      f"run: {why}")
             return {}
-        out = {row["app"]: [name for name in apps.parts.get(row["app"], ())
-                            if name not in touched]
+        out = {row["app"]: LeftOut(
+                   [name for name in apps.parts.get(row["app"], ())
+                    if name not in touched], row["app"] in origins)
                for row in rows if row["app"] not in changed}
-        return {app: names for app, names in out.items() if names}
+        return {app: left for app, left in out.items() if left.parts}
 
     def _gate_leaves_out(self, root: Path, components: Collection[str],
-                         left: dict[str, list[str]], log_file) -> list[str]:
+                         left: dict[str, LeftOut], log_file) -> list[str]:
         """The `components` that a gate in the repo at `root` runs, without
         those of the apps `left` out, each of which has a line in the gate's
         log."""
         sweep = self.state.get("gate_sweep") or {}
         run = (sweep.get("since") or {}).get(str(Path(root).resolve()),
                                              sweep.get("run"))
-        for app, names in left.items():
+        for app, (names, origins) in left.items():
             log_file.write(f"{app} → left out, no green: full test run r{run} "
-                           "did not run it, and nothing of it changed since "
-                           f"({', '.join(names)})\n")
-        out = {name for names in left.values() for name in names}
+                           "did not run it, and "
+                           + ("only origin changed it" if origins
+                              else "nothing of it changed")
+                           + f" since ({', '.join(names)})\n")
+        out = {name for names, _ in left.values() for name in names}
         return [name for name in components if name not in out]
 
     # -- never a green ---------------------------------------------------------
@@ -173,17 +211,18 @@ class RunLeftOut:
         return {row["repo"] for row in out or ()
                 if (Path(row["repo"]).resolve(), row["app"]) in named}
 
-    def _only_in(self, targets: Sequence[Path],
-                 only: Collection[str] | None) -> set[str] | None:
+    def _only_in(self, targets: Sequence[Path], only: Collection[str] | None,
+                 again: Collection[str] = ()) -> set[str] | None:
         """The repos in which a full test run is made again for the commits
         in those of `only`: they, and each in which an app was left out that
         one of them changed since, by holding the files of a component. That
-        app runs whole, on the repo as it stands."""
+        app runs whole, on the repo as it stands. Of a repo in `again`, what
+        runs is known already (`_apps_again`), and the run is made there."""
         if only is None:
             return None
         sweep = self.state.get("gate_sweep") or {}
-        return set(only) | {
-            str(root) for root in targets
+        return {*only, *again} | {
+            str(root) for root in targets if str(root) not in again
             for row in self._left_out_rows(sweep, root)
             if self._held_moved(row, only)}
 

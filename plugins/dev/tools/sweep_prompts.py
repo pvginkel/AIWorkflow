@@ -56,11 +56,13 @@ where they buy a finding.\
 
 # The green stances' subject — which rows the GREEN claim covers. A row a
 # ruling covers is not green (an accepted row ran red), so with any the
-# claim narrows.
-SWEEP_EVERY_ROW = "Every row that ran"
-SWEEP_EVERY_UNRULED_ROW = "Every row that ran and no ruling covers"
-SWEEP_EVERY_UNMARKED_ROW = ("Every row that ran, but those a ruling covers or "
-                            "marked noted,")
+# claim narrows. `{here}` is SWEEP_HERE where an app was left as an earlier run
+# had it, whose rows ran on other commits, else empty.
+SWEEP_EVERY_ROW = "Every row that ran{here}"
+SWEEP_EVERY_UNRULED_ROW = "Every row that ran{here} and no ruling covers"
+SWEEP_EVERY_UNMARKED_ROW = ("Every row that ran{here}, but those a ruling "
+                            "covers or marked noted,")
+SWEEP_HERE = " on the commits above"
 
 # Appended to the stance when a row renders WAIVED or accepted, so the
 # review and Acceptance read those rows as rulings, not reds.
@@ -96,8 +98,32 @@ are that red, not a finding and not a phase.\
 SWEEP_LEFT_OUT_NOTE = """\
 An app marked left out was not run at all: the slice had changed nothing of it
 and its plan does not name it. That is no green and no gap in the run: cite no
-suite of it as passing, and do not run one to make up for it. Once something of
-an app changes after that run, the driver's gate before the push runs it whole.\
+suite of it as passing, and do not run one to make up for it. Once the slice
+changes something of an app after that run, the driver's gate before the push
+runs it whole.\
+"""
+
+# An app that a merge left as an earlier run had it (`kept`), in the report under
+# its repo, with its rows of that run under it.
+SWEEP_KEPT_ROW = ("  - {app} → NOT TESTED on this commit. The last full test run "
+                  "of it is r{run}, on {commit}:")
+
+# Appended to the stance where there is one.
+SWEEP_KEPT_NOTE = """\
+An app marked NOT TESTED was not run again on the merged tree: what origin
+brought since the run named beside it changed no file of that app and no library
+it uses. The rows under it are that run's, on the commit beside it, and say
+nothing of the merged tree: cite them with that commit, and none of them as
+passing on what goes out. That is no gap in the run, so do not run a suite of it
+to make up for it. What the slice itself changed of the app after that run, the
+driver's gate before the push runs.\
+"""
+
+# The stance of a run that has no row of its own since it left every app out, or
+# as an earlier run had it.
+SWEEP_STANCE_KEPT = """\
+No command ran, and none was owed: what origin brought touches no app that this
+slice's full test run is of.\
 """
 
 # The stance of a run that left every app out, so that it has no row.

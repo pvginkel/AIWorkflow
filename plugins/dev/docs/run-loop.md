@@ -104,7 +104,8 @@ manifest:
   taken though the client had moved a whole phase;
 - the full test run's record has that repo's commit beside the others', and each row of the component
   says `held`. A run made for commits in that repo alone, origin's among them, runs the component by
-  itself, or in a repo with several apps its whole app where that was left out before;
+  itself, or in a repo with several apps its whole app where that was left out before. Where the project
+  says which libraries its apps use, [run-tail.md](run-tail.md) § Full test run has what runs;
 - so do Delivery's gate, in a round of some repos, and the fixes pass's;
 - its red is a phase on the repo that holds the files. No test-fixer takes it, whose tree would be the
   other repo's, and no run on an earlier commit places it: a worktree of the repo that lists it has
@@ -415,7 +416,7 @@ in between loses none; the last line set stands. Whose words it is:
 | Acceptance's `findings` | the test agent's `why`, on the next round; without one, "Acceptance appended P9" |
 | A phase the plan gained beside a clean acceptance round | "The plan gained P9 while acceptance ran" |
 | A round of Delivery (on the next one) | the phases merged since, "Follows P9", or "Goes over it again", then what sent the last one back to the code, as "the build's red has a phase", or that its last rollout failed or the run stopped after it; or "Commits came in behind the last one". Read off Delivery's record as the round starts, so no `why_next` holds it |
-| A full test run made again with nothing above | what the wrap-up's gate met red of the base's on a tree the recorded run never ran on, or in an app it left out, the repos origin was taken in since it, that the plan names an app it left out, the repos that moved, or the gate ruling withdrawn |
+| A full test run made again with nothing above | what the wrap-up's gate met red of the base's on a tree the recorded run never ran on, or in an app it left out, the repos origin was taken in since it, that the plan names an app it left out, that no ruling covers a red any more in an app it left as it was, the repos that moved, or the gate ruling withdrawn |
 | A stop in a phase, the review, the full test run or Acceptance, which the resume follows | an operator question: "Follows the operator's answer to the question the run stopped on"; a run's action: "Follows what was pasted back on the action the run stopped on"; a timeout: "The round before ran out of time: " and what ran out; any other: "Resumed after the run stopped: " and its reason |
 
 The test agent's verdict carries `why` for this, and the reviewer's findings carry their summaries

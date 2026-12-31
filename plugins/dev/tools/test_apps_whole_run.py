@@ -11,9 +11,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from testkit_apps import EVERY_APP, of  # noqa: E402
-from testkit_apps_run import trial  # noqa: E402
+from testkit_apps_run import OLDER, SPARED_NONE, says, trial  # noqa: E402
 from testkit_loop import V  # noqa: E402
-from testkit_slice import phase_section  # noqa: E402
+from testkit_slice import append_phase, phase_section  # noqa: E402
 
 API, PROJECTS_API = "apps/core/backend/api.py", "apps/projects/backend/api.py"
 CORE = ["core:backend", "core:frontend"]
@@ -67,6 +67,84 @@ def test_what_origin_brings_of_another_app_has_that_one_run_too():
             assert t.apps_run() == {*again}, path
 
 
+def test_what_origin_brings_of_an_unrelated_app_has_nothing_run_again():
+    """Where the project says what its apps use. The slice's own app is then
+    named as not tested on the merged tree, everywhere."""
+    with trial(says()) as t:
+        t.runs("core:backend", t.writes(API), docs=t.others_push(PROJECTS_API))
+        assert t.full_runs() == [["core"], []]
+        assert t.before_push() == ([], but("core"))
+        assert t.apps_run() == {"core"}
+        [kept] = t.r.sweeps[1]["kept"]
+        assert (kept["app"], kept["run"]) == ("core", 1)
+        at = kept["commits"][str(t.repo)]
+        assert at == t.r.sweeps[0]["commits"][str(t.repo)]
+        said = ("core (its results are full test run r1's, on "
+                f"{at[:12]})")
+        assert f"repo: not tested on the merged tree: {said}" in t.log
+        rows = [row for row in t.r.state["history"] if row["role"] == "sweep"]
+        assert f"not tested on the merged tree: repo's {said}" \
+            in rows[-1]["summary"]
+        [prompt] = [p for who, p in t.r.prompts if who == "test-agent"]
+        assert "  - core → NOT TESTED on this commit." in prompt
+
+
+def test_a_library_that_origin_changed_has_the_app_that_uses_it_run_again():
+    """And not the app that the library is in."""
+    with trial(says()) as t:
+        t.runs("core:backend", t.writes(API),
+               docs=t.others_push("libs/pilot-ui/button.ts"))
+        assert t.full_runs() == [["core"], ["core"]]
+        assert t.before_push() == ([], but("core"))
+        assert t.apps_run() == {"core"}
+        assert "kept" not in t.r.sweeps[1]
+
+
+def test_what_the_docs_write_meanwhile_runs_what_it_runs_with_no_merge():
+    """In the slice's own app, and in one that it left out: that one runs
+    whole, in the full test run made again where there is one."""
+    for page, parts in (("apps/core/backend/README.md", ["core:backend"]),
+                        ("apps/core/frontend/App.tsx", ["core:frontend"])):
+        ran = []
+        for merge in (False, True):
+            with trial(says()) as t:
+                wrote = t.writes(page)
+                t.runs("core:backend", t.writes(API), docs=t.others_push(
+                    PROJECTS_API, and_=wrote) if merge else wrote)
+                assert t.full_runs() == [["core"], *([[]] if merge else [])]
+                ran.append(t.before_push())
+                assert {part for _, part, _ in ran[-1][0]} == {*parts}
+        assert ran[0] == ran[1], page
+    with trial(says()) as t:
+        t.runs("core:backend", t.writes(API), docs=t.others_push(
+            "docs/page.md", and_=t.writes("apps/projects/NOTES.md")))
+        assert t.full_runs() == [["core"], ["projects"]]
+
+
+def test_a_delivery_after_a_finding_goes_by_the_same_rule():
+    """The slice's own commits are on origin by then, under others' pushes: a
+    change of the slice's in its app is the gate's before the push."""
+    with trial(says()) as t:
+        t.plan(phases=[phase_section("1", "The work", "core:backend")])
+        found = ("test-agent", {"outcome": "findings", "summary": "a gap"},
+                 append_phase("2", "The gap", "core:backend"))
+        assert t.starts([
+            (*V["exec_done"], t.writes(API)), V["review_signoff"],
+            (*V["doc_done"], t.others_push(PROJECTS_API)), found,
+            (*V["exec_done"], t.writes("apps/core/backend/gap.py")),
+            V["review_signoff"],
+            (*V["doc_done"], t.others_push("docs/theirs.md")),
+            V["test_clean"]]) == 0, t.log[-3000:]
+        t.all_out()
+        assert t.full_runs() == [["core"], [], []]
+        assert [row["run"] for sweep in t.r.sweeps[1:]
+                for row in sweep["kept"]] == [1, 1]
+        assert t.apps_run() == {"core"}
+        ran, out = t.before_push()
+        assert {part for _, part, _ in ran} == {"core:backend"}
+        assert out == but("core")
+
+
 def test_a_page_that_the_docs_write_has_its_app_run_before_the_push():
     """The app whose folder holds it, whole where the full test run left it
     out. A page of a component of the docs' group has that group run alone, in
@@ -116,7 +194,7 @@ def test_a_run_that_an_older_plugin_began_goes_on_with_every_component():
             wrote = (*V["exec_done"], t.writes(API))
             stopped = {"code-writer": [(*V["exec_done"], stops)],
                        "code-reviewer": [wrote, (*V["review_signoff"], stops)]}
-            assert t.starts(stopped[at], older=True) == 130
+            assert t.starts(stopped[at], older=OLDER) == 130
             before = t.full_runs()
             assert t.starts([
                 *([wrote] if at == "code-writer" else []),
@@ -128,6 +206,33 @@ def test_a_run_that_an_older_plugin_began_goes_on_with_every_component():
             assert t.before_push() == (of(*PROJECTS), []), at
             assert "left out" not in t.log and "left_out" not in (
                 t.slice_dir / "state.json").read_text()
+
+
+def test_a_run_that_the_version_before_began_goes_on_with_its_record():
+    """Its full test run is on record as that wrote it, and origin moves: in a
+    project that says nothing, and in one that does by then, as what came in
+    has it."""
+    for keyed, again in ((False, ["core", "projects"]), (True, [])):
+        with trial() as t:
+            t.plan(phases=[phase_section("1", "The API", "core:backend")])
+            assert t.starts([(*V["exec_done"], t.writes(API)),
+                             (*V["review_signoff"], stops)],
+                            older=SPARED_NONE) == 130
+            [first] = t.r.sweeps
+            assert set(first) == {
+                "run", "commits", "outcome", "green", "ran_at", "trees",
+                "results", "left_out"}
+            text = (t.repo / ".aiworkflowrc").read_text() + says()
+            theirs = t.others_push(PROJECTS_API)
+            assert t.starts([
+                V["review_signoff"],
+                (*V["doc_done"], t.others_push(".aiworkflowrc", text, theirs)
+                 if keyed else theirs),
+                V["test_clean"]], resume=True) == 0, t.log[-3000:]
+            t.all_out()
+            assert t.full_runs() == [again], keyed
+            assert ("kept" in t.r.sweeps[0]) is keyed
+            assert t.before_push()[0] == []
 
 
 if __name__ == "__main__":

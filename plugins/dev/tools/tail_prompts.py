@@ -239,7 +239,7 @@ DOC_HELD_OUT = (" — held out of it, because plan.md marks them never to "
 # `{behind}` the commits the base lacked.
 #
 # Where the driver took origin: `{how}` is ORIGIN_TAKEN_HOW's, `{swept}` one
-# of the two below, by whether the full test run covers the repo.
+# of the three below, by what the full test run covers of the repo.
 TEST_ORIGIN_TAKEN = """\
 - {root}: origin/{base} had moved on by {behind} commit(s), and before this
   session the driver {how} at `{origin}`{swept}.
@@ -248,6 +248,12 @@ TEST_ORIGIN_SWEPT = """ and
   ran the gate sweep below on the result, so the rebase there and the gate
   after it that your procedure doc orders are owed only where origin has moved
   since\
+"""
+# The same of a repo that has an app which that run left as an earlier one had it.
+TEST_ORIGIN_SWEPT_IN_PART = """ and
+  made the gate sweep below again on the result, but for the apps it marks NOT
+  TESTED there, so the rebase there and the gate after it that your procedure
+  doc orders are owed only where origin has moved since\
 """
 TEST_ORIGIN_UNSWEPT = """, so
   the rebase there that your procedure doc orders is owed only where origin
@@ -372,8 +378,12 @@ DELIVERY_GATES_BLOCK = """\
 """
 DELIVERY_GATE_ROW = "  - {root}: {outcome}, its output in {log}"
 # Behind it, the apps the gate left out as the full test run had.
-DELIVERY_GATE_LEFT_OUT = ("; not run, and no green: {apps}, of which nothing "
-                          "changed")
+DELIVERY_GATE_LEFT_OUT = ("; not run, and no green: {apps}, of which the "
+                          "slice changed nothing")
+# The same of the commands whose last result is from before a merge that left
+# their app as it was: `{cmds}` is each component with its verbs.
+DELIVERY_GATE_KEPT = ("; not tested on the merged tree, so no green of it, the "
+                      "last result from before it: {cmds}")
 DELIVERY_CHECK_ROW = ("  - `{cmd}` in {root}, over what goes out up to "
                       "`{commit}`: {log}, and its files in {dir}")
 DELIVERY_UNREAD_ROW = ("  - {root}: NO CHECK of the project's reads what you "

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Which apps of a repo with several the full test run is of: those that the slice changed, those
 that its plan names, and, of a run made again there, those the one before it ran and those that
-changed since. What becomes of an app that it leaves out is run_left_out.py's.
+changed since. What becomes of an app that it leaves out is run_left_out.py's, and what a run made
+again is of where the project says what its apps use run_sweep_merge.py's.
 
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
@@ -75,9 +76,11 @@ class RunSweepApps:
                              "changed by the slice")
         if key in (before.get("commits") or {}):
             out = {row["app"] for row in self._left_out_rows(before, root)}
+            kept = {row["app"] for row in self._kept_rows(before, root)}
             for app in apps.parts:
                 if app not in out:
-                    runs.setdefault(app, f"in {ran} too")
+                    runs.setdefault(app, f"left as it was by {ran}"
+                                    if app in kept else f"in {ran} too")
             for app in self._apps_since(before, root, apps, tree):
                 runs.setdefault(app, f"changed since {ran}")
         elif key in (before.get("origin_since") or ()):

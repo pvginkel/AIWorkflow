@@ -249,6 +249,22 @@ def every_changed_file(root: Path, old: str, new: str
     return tuple(changed_files(root, old, new))
 
 
+@functools.cache
+def laid(root: Path, was: str, now: str, tree: str) -> str:
+    """The tree that `tree`, one of the repo at `root`, becomes with what
+    changed between `was` and `now` laid on it, as a merge lays it. A file in
+    which the two meet holds both sides between git's marks, so it is like
+    neither. ValueError, with git's message, when git cannot say."""
+    args = ("merge-tree", "--write-tree", "--no-messages",
+            f"--merge-base={was}", tree, now)
+    result = subprocess.run(["git", *args], cwd=str(root), capture_output=True,
+                            text=True, errors="replace")
+    if result.returncode not in (0, 1):     # 1: some file is in conflict
+        raise ValueError(f"`git {' '.join(args)}` failed in {root}: "
+                         f"{(result.stderr or result.stdout).strip()}")
+    return result.stdout.partition("\n")[0]
+
+
 # text_changes' answers: a pair of trees never changes, so neither does it.
 _TEXT_CHANGES: dict[tuple[str, str, str], tuple[str, ...] | None] = {}
 
