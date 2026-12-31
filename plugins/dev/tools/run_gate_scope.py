@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 import kc_environment
+import loop_git
 import project_config
 from gate_commands import (
     ROOT_COMPONENT,
@@ -242,10 +243,12 @@ class RunGateScope:
         tree at `work` → the files of a diff there, `between` as git takes
         it (a phase's `<merge_base>..HEAD`, two trees), those paths match
         (AIWF-243, `owned_files`): read from the tree the gate runs on, as
-        kc's list is. Where the tree has no `.aiworkflowrc`, no component
-        names its paths; where its file does not load, none does either, and
-        one log line, headed `label`, says why — the gate goes on without
-        them, never bails."""
+        kc's list is. The names are as the caller's own list has them: of a
+        range as git quotes them, of two trees as they are
+        (`loop_git.changed_names`). Where the tree has no `.aiworkflowrc`, no
+        component names its paths; where its file does not load, none does
+        either, and one log line, headed `label`, says why — the gate goes on
+        without them, never bails."""
         if not project_config.config_path(work).is_file():
             return {}
         try:
@@ -257,6 +260,10 @@ class RunGateScope:
                      "load, so the gate takes no `[[component_paths]]`: "
                      f"{first}")
             return {}
+        if len(between) == 2:
+            return owned_files(
+                entries, components, work,
+                lambda globs: loop_git.changed_names(work, *between, *globs))
         return owned_files(entries, components, work, lambda globs: [
             name.strip() for name in self.git(
                 "diff", "--name-only", "--no-renames", *between, "--", *globs,

@@ -519,9 +519,12 @@ def test_a_tail_gate_reads_the_paths_a_component_names():
         edit(repo, "notes.txt", "a note\n")
         ds = {"gate_runs": 0}
         assert tail_gate(r, ds, listed) == (True, verbs("root"))
-        edit(repo, "docs/page.md", "page, edited\n")
-        assert tail_gate(r, ds, listed) == (
-            True, ["root lint", "manual lint", "root build", "manual build"])
+        # a name that git quotes for a terminal is matched as it is
+        for page in ("docs/page.md", "docs/café/page.md"):
+            edit(repo, page, "page, edited\n")
+            assert tail_gate(r, ds, listed) == (
+                True, ["root lint", "manual lint", "root build",
+                       "manual build"]), page
 
 
 def test_a_sibling_gate_runs_only_the_components_the_wrap_up_changed():
