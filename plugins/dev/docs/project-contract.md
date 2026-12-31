@@ -77,6 +77,9 @@ it, and those that its plan names. The rest is left out, and is no green
 commands in `.kubecoder/project.yaml`, runs the root app alone: a slice that can break another app by
 it names that app in its plan ([plan-template.md](plan-template.md)).
 
+**Which apps use a library** is for the project to say, by a command
+([§ 2](#the-libraries-an-app-uses)).
+
 **Two checks look within each app**, and tell it by where a file sits:
 
 - Identical code is a finding only where two or more copies are in one app ([§ 2](#refactor)).
@@ -237,6 +240,9 @@ check = "cd backend && test \"$(uv run alembic heads | wc -l)\" -eq 1"
 [[component_paths]]
 component = "architecture"
 paths = ["*/architecture.yaml"]
+
+[apps]
+libraries = "python3 scripts/app-libraries.py"
 
 [[file_classes]]
 class = "generated"
@@ -524,6 +530,56 @@ wherever they sit, beside the components that hold them, and leaves the root cat
   glob matches a tracked file. A glob that matches nothing names a gate that never runs.
 - The run loop reads the entries from the phase's own tree, so a phase that edits them is gated
   by what it wrote.
+
+### The libraries an app uses
+
+**`[apps] libraries`** (default none), in a repository with
+[several apps](#several-apps-in-one-repository-optional), names a command that prints which libraries
+each app uses. By its answer the plugin tells which apps a change touches: each that has a file of it,
+and each that uses a library that has one. With no such key the plugin knows of no app that uses
+another's files.
+
+It runs with `sh -c` from the repository's root, on the tree that is checked out there, and prints one
+JSON object: each app by its name, the root app as `root`, with a list of the folders and files that it
+uses outside its own, relative to that root.
+
+```json
+{"root": [],
+ "core": ["libs/python/platform"],
+ "projects": ["apps/core/libs/client", "libs/python/platform", "libs/react/ui"]}
+```
+
+- **The list is complete.** A library that another library uses is in it too, since the plugin can't
+  follow a use from one folder to the next.
+- **It names the library and not the app that the library is in.** `projects` above is touched by a
+  change in Core's client library, and by no other change of Core's.
+- **It has libraries, and no app that a test suite only runs.** A suite that starts Core to test another
+  app is no use of Core here.
+- **An empty list says that the app uses nothing outside its own files.** An app that the answer does not
+  have counts as touched by any change.
+- **What an app's own files are stays as it is**, by the folders and by `[[component_paths]]`. So a file
+  of the root app's that is in no app's list touches the root app alone, `.kubecoder/project.yaml` among
+  them. A library that is a component of an app touches that app, and each that uses it.
+- **The command works its answer out** from what the project builds by, such as each app's package
+  manifest. A list kept by hand goes wrong at the first library that nobody adds to it.
+
+**An answer counts whole or not at all.** There is none where the command:
+
+- exits other than 0;
+- still runs after 60 seconds, when it is ended with all that it started;
+- prints anything else on its stdout. What it has to say beside the answer goes to stderr;
+- names a path outside the repository, or one of which git tracks no file. A misspelled folder would
+  otherwise leave an app untested with nobody told.
+
+**Without an answer no app is spared**, and the log says why there is none.
+
+**The command is asked on a tree fresh from a merge**, and while other runs may wait for the dev
+instance. So it takes a second or two, changes nothing, and needs nothing that `kc project setup` would
+have to install first.
+
+- Each repository goes by its own file, read from its tree at each use: a key that a merge brings in
+  counts from then on.
+- The run profile asks the command once and refuses a key that gets no answer, with what the command said.
 
 ### File classes
 

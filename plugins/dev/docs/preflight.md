@@ -94,6 +94,7 @@ documents). The exit code is the same either way.
 | Synced with origin: fetch, then fast-forward or rebase the checked-out branch — the target repo, every checkout beside it, the spec repo; under `plan` only the target repo, the spec repo and the `--slice` plan's Target repos block | `synced` | – | ✓ | ✓ |
 | Ready to plan: every slice the `--slice` slice's `slice.md` names under `needs:` has completed — only with `--slice` | `ready_to_plan` | – | ✓ | – |
 | Nothing over the `[refactor]` table's bars: no file over its limit and, with `qlty = true`, no function over its complexity bar and no identical code — under `run` a `warning:` line, never a failure; only when the table is set | `refactor` | – | ✓ | ✓ |
+| The command of `[apps] libraries` gives an answer that counts ([project-contract.md](project-contract.md) § The libraries an app uses) — only when one is named; run once, on the tree as the sync left it | `apps` | – | – | ✓ |
 | No repo kc marks shared declares a setup in its manifest, by `kc project info` — a `warning:` line, never a failure | `shared_setup` | – | – | ✓ |
 | Baseline: `kc project setup`, then `kc project build` (all components) | `baseline_build` | – | – | ✓ |
 

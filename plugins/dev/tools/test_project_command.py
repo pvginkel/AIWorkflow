@@ -80,6 +80,14 @@ def test_the_exit_and_the_output_are_kept():
             f"main in {folder}\nno\nnothing to read\n")
 
 
+def test_an_answer_is_kept_apart_from_the_rest_of_the_output():
+    with a_folder() as folder:
+        assert pc.run("echo reading >&2; echo 7; exit 7", folder, {},
+                      folder / "log", 60, 1, answer=folder / "answer") == 7
+        assert (folder / "answer").read_text() == "7\n"
+        assert (folder / "log").read_text() == "reading\n"
+
+
 def test_a_command_that_outlives_the_cap_is_ended():
     with a_folder() as folder:
         t0 = time.monotonic()

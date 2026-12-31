@@ -17,6 +17,7 @@ from gate_commands import (
     ROOT_COMPONENT,
     ResolvedTarget,
     migration_check_argv,
+    owned_files,
     spec_check_argv,
     touched_components,
 )
@@ -240,12 +241,11 @@ class RunGateScope:
         """Each component that names its paths in the `.aiworkflowrc` of the
         tree at `work` → the files of a diff there, `between` as git takes
         it (a phase's `<merge_base>..HEAD`, two trees), those paths match
-        (AIWF-243): read from the tree the gate runs on, as kc's list is. An
-        entry counts only for a component `components` lists at the repo
-        root; preflight refuses any other. Where the tree has no
-        `.aiworkflowrc`, no component names its paths; where its file does
-        not load, none does either, and one log line, headed `label`, says
-        why — the gate goes on without them, never bails."""
+        (AIWF-243, `owned_files`): read from the tree the gate runs on, as
+        kc's list is. Where the tree has no `.aiworkflowrc`, no component
+        names its paths; where its file does not load, none does either, and
+        one log line, headed `label`, says why — the gate goes on without
+        them, never bails."""
         if not project_config.config_path(work).is_file():
             return {}
         try:
@@ -257,17 +257,10 @@ class RunGateScope:
                      "load, so the gate takes no `[[component_paths]]`: "
                      f"{first}")
             return {}
-        owned: dict[str, set[str]] = {}
-        for component, globs in entries:
-            cwd = components.get(component)
-            if cwd is None or Path(cwd).resolve() != work.resolve():
-                continue
-            owned[component] = {
-                name.strip() for name in self.git(
-                    "diff", "--name-only", "--no-renames", *between, "--",
-                    *glob_pathspecs(globs), root=work).splitlines()
-                if name.strip()}
-        return owned
+        return owned_files(entries, components, work, lambda globs: [
+            name.strip() for name in self.git(
+                "diff", "--name-only", "--no-renames", *between, "--", *globs,
+                root=work).splitlines() if name.strip()])
 
     @staticmethod
     def _is_root(target: ResolvedTarget) -> bool:

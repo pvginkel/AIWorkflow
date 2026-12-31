@@ -29,6 +29,7 @@ schema):
 | Synced with origin (ff / rebase; refuse dirty)                           |        |  x*  |  x  |
 | Every `needs:` slice completed (`--slice` only)                          |        |  x   |     |
 | Nothing over the `[refactor]` bars, when set (run: a warning only)       |        |  x   |  x  |
+| The command of `[apps] libraries` gives an answer, when set              |        |      |  x  |
 | No kc-`shared` repo's manifest declares a setup (a warning only)         |        |      |  x  |
 | Baseline `kc project setup`, then `kc project build`                     |        |      |  x  |
 
@@ -94,7 +95,7 @@ PROFILES = {
     "run": ["kc", "kc_status", "manifest", "config", "spec_repo",
             "spec_tree_guard", "design_philosophy", "phase_pointers",
             "devlock", "migrations", "component_paths", "delivery",
-            "targets_cloned", "clean_tree", "synced", "refactor",
+            "targets_cloned", "clean_tree", "synced", "refactor", "apps",
             "shared_setup", "baseline_build"],
 }
 
@@ -204,6 +205,8 @@ def run_profile(args) -> project_config.ProjectConfig | None:
         preflight_slice.check_ready_to_plan(cfg, args.slice)
     if "refactor" in checks:
         preflight_refactor.check_refactor(root, planning=args.profile == "plan")
+    if "apps" in checks:
+        preflight_config.check_apps(root)
     if "shared_setup" in checks:
         preflight_kc.check_shared_setup()
     if "baseline_build" in checks:

@@ -55,25 +55,29 @@ class Process(NamedTuple):
 
 
 def run(cmd: str, cwd: Path, env: dict[str, str], log_path: Path, cap: float,
-        poll: float, look: Callable[[], None] | None = None) -> int | None:
+        poll: float, look: Callable[[], None] | None = None,
+        answer: Path | None = None) -> int | None:
     """`cmd` through `sh -c` from `cwd`, `env` over the driver's own, its
-    output into `log_path`: its exit code, None where it outlived `cap`
-    seconds. `look` is called every `poll` seconds of the wait, and what it
-    raises ends the wait. However the wait ends, everything the command
-    started is ended before this returns or raises, and what could not be is
-    named at the end of its log."""
+    output into `log_path`, but for its stdout where `answer` names a file for
+    that: its exit code, None where it outlived `cap` seconds. `look` is
+    called every `poll` seconds of the wait, and what it raises ends the wait.
+    However the wait ends, everything the command started is ended before this
+    returns or raises, and what could not be is named at the end of its
+    log."""
     folder, proc = env.get(DIR_ENV), None
 
     def started(p: Process) -> bool:
         return p.session == proc.pid or (bool(folder) and p.value == folder)
 
-    with open(log_path, "wb") as log_file:
+    with (open(log_path, "wb") as log_file,
+          open(answer, "wb") if answer else contextlib.nullcontext(log_file)
+          as out):
         try:
             with _interrupt_held():
                 proc = subprocess.Popen(
                     ["sh", "-c", cmd], cwd=cwd, env={**os.environ, **env},
-                    stdin=subprocess.DEVNULL, stdout=log_file,
-                    stderr=subprocess.STDOUT, start_new_session=True)
+                    stdin=subprocess.DEVNULL, stdout=out, stderr=log_file,
+                    start_new_session=True)
             exited = _wait(proc.pid, cap, poll, look)
         finally:
             if proc is not None:

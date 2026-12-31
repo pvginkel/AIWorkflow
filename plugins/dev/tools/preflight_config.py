@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The checks on `.aiworkflowrc`: it loads, its pointers are set and point at something, and what
-its tables name exists, a lease's directory, a glob's files, a component, a checkout.
-project_config.py has the schema.
+"""The checks on `.aiworkflowrc`: it loads, its pointers are set and point at something, what its
+tables name exists, a lease's directory, a glob's files, a component, a checkout, and the command
+that says what each app uses gives an answer. project_config.py has the schema.
 
 A phase the project switched off is not checked: its pointer is absent by contract, and checking
 it would make an optional phase mandatory again.
@@ -9,6 +9,7 @@ it would make an optional phase mandatory again.
 
 from pathlib import Path
 
+import app_changes
 import loop_git
 import preflight_kc
 import project_config
@@ -189,3 +190,19 @@ def check_delivery(cfg: project_config.ProjectConfig) -> None:
                  "Correct its `path` — absolute or relative to the repo root, "
                  "and the root of the checkout — or clone the repo there, or "
                  f"delete the entry (the project contract: {CONTRACT_DOC}).")
+
+
+def check_apps(root: Path) -> None:
+    """The command of `[apps] libraries` must give an answer that keeps the
+    contract, on the tree and by the file as the sync left them. A run goes on
+    without one, so there only a line of its log would tell of a command that
+    never spares an app."""
+    try:
+        app_changes.libraries(root)
+    except app_changes.NoAnswer as e:
+        fail(1, "apps",
+             f"Nobody can tell what the apps of {root} use, so a run would "
+             f"spare none of them: {e}.",
+             "Correct the command until it answers as the project contract "
+             "says (§ The libraries an app uses), or delete the key: "
+             f"{CONTRACT_DOC}.", e.output)

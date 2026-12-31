@@ -5,11 +5,12 @@ over a component or a repo, the plugin's spec check, a project's migration check
 """
 
 import copy
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
 from kc_environment import MANIFEST_REL
+from loop_git import glob_pathspecs
 from plugin_install import TOOLS_DIR
 from repo_apps import RepoApps
 
@@ -186,6 +187,22 @@ def _diff_name(line: str) -> str:
     """One name of a `git diff --name-only` listing: a name git C-quoted
     (core.quotePath) keeps its directories."""
     return line.strip().strip('"')
+
+
+def owned_files(entries: Iterable[tuple[str, tuple[str, ...]]],
+                components: dict[str, Path], work_root: Path,
+                matched: Callable[[list[str]], Iterable[str]]
+                ) -> dict[str, set[str]]:
+    """`touched_components`' `owned`, from the `[[component_paths]]` `entries`
+    of a config: each component that names its paths → the files that
+    `matched` gives for them as pathspecs. An entry counts only for one that
+    `components` lists at the repo root, `work_root`; preflight refuses any
+    other."""
+    here = Path(work_root).resolve()
+    return {component: set(matched(glob_pathspecs(globs)))
+            for component, globs in entries
+            if (cwd := components.get(component)) is not None
+            and Path(cwd).resolve() == here}
 
 
 def touched_components(components: dict[str, Path], work_root: Path,

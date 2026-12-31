@@ -9,6 +9,7 @@ and its other parts through `self`.
 
 from pathlib import Path
 
+import app_changes
 import held_elsewhere
 import loop_git
 import slice_commits
@@ -113,8 +114,7 @@ class RunSweepApps:
         names = loop_git.changed_names(apps.root, old, new)
         owned = self._component_paths_owned(
             "[apps]", apps.root, apps.dirs, old, new) if names else {}
-        return ({app for name in names for app in apps.apps_of(name)}
-                | {app_of(name) for name, files in owned.items() if files})
+        return app_changes.holders(apps, names, owned)
 
     def _apps_slice_changed(self, root: Path, apps: RepoApps) -> set[str]:
         """The apps of the repo at `root` that the slice changed: by its net

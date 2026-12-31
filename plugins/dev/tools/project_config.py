@@ -56,6 +56,9 @@ TOML, parsed with `tomllib` (read-only, stdlib). Nothing writes this file —
     component = "architecture"
     paths = ["*/architecture.yaml"]
 
+    [apps]
+    libraries = "<a command that prints which libraries each app uses>"
+
     [delivery]
     before = ["<a command that exits 0 where the push may go>"]
     push = "<a command that makes the push itself>"
@@ -139,6 +142,10 @@ sit, and for no other. `root` names none — it takes every file no other
 component holds — and a component is named once. Preflight checks that each is
 listed at the repo root and that each glob matches a tracked file.
 
+`[apps] libraries` is the command that says what each app of a repo with several
+uses outside its own files, from which `app_changes.py` tells which apps a
+change touches. It asks the command and holds the answer to the contract.
+
 `[delivery]` names the project's own commands around a push of the slice's
 repos: `before`, one or more checks run in order, any exit but 0 holding the
 push; `push`, a wrapper that makes the push itself, in place of `git push`; and
@@ -165,10 +172,11 @@ pointers runs every phase: `test_phase.enabled`, `doc_phase.enabled` and
 run's push deploys something — the project's dev stage rolled, a build
 triggered: a push not known to be harmless is taken as one that deploys, which
 Pilot's grants hold back while auto pilot is off (`/dev:run-slice` asks first).
-Five are off when unstated: the devlock, since a lease that is not named cannot
+Six are off when unstated: the devlock, since a lease that is not named cannot
 be taken, `devlock.take_origin`, whose project should name its migrations,
 `phase_gate.selection` and `doc_gate.selection`, which take a test statement
-that selects, and `[delivery]`, whose commands are the project's to write.
+that selects, and `apps.libraries` and `[delivery]`, whose commands are the
+project's to write.
 
 Unknown keys and tables are rejected rather than ignored, so a typo
 (`enable = false`) fails loudly instead of silently running a phase the project
@@ -204,6 +212,7 @@ _TABLES = {
     "progress": {"gate_mark_minutes"},
     "phase_gate": {"selection"},
     "doc_gate": {"selection"},
+    "apps": {"libraries"},
     "refactor": {"max_lines", "paths", "exclude", "spec_paths", "qlty",
                  "function_complexity", "identical_code", "test_patterns",
                  "allow"},
@@ -311,6 +320,9 @@ class ProjectConfig:
     # `[doc_gate] selection`: whether the gates after the full test run in this
     # repo run one too
     doc_gate_selection: bool = False
+    # `[apps] libraries`: the command that prints what each app uses outside its
+    # own files — None where the project names none
+    app_libraries: str | None = None
     # `[devlock] take_origin`, and false where the project pushes nothing;
     # `takes_origin` is what the run loop does
     take_origin: bool = False
@@ -751,6 +763,7 @@ def load(root: Path) -> ProjectConfig:
     progress_tbl = _table(data, "progress", path)
     gate_tbl = _table(data, "phase_gate", path)
     doc_gate_tbl = _table(data, "doc_gate", path)
+    apps_tbl = _table(data, "apps", path)
     refactor_tbl = _table(data, "refactor", path)
     delivery_tbl = _table(data, "delivery", path)
 
@@ -872,6 +885,7 @@ def load(root: Path) -> ProjectConfig:
         gate_mark_minutes=gate_mark,
         gate_selection=selection,
         doc_gate_selection=doc_selection,
+        app_libraries=_string(apps_tbl, "libraries", "apps.libraries", path),
         take_origin=take_origin and push_on,
         refactor=refactor,
         delivery=delivery,

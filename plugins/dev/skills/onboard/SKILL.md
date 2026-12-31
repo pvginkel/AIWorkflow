@@ -300,6 +300,9 @@ acceptance session pushes and waits, or, with `test_phase` off, the driver pushe
 Where one of its repos is public, ask what scans a push, and name it in `before` and `others`, run as
 origin has it, which that section explains.
 And `[migrations]`: ask whether the repo keeps migrations, and what command says they are consistent.
+In a repo with several apps, `[apps] libraries`: ask what can print which libraries each app uses, from
+the files that the project builds by, and leave the key out until such a command exists
+(`project-contract.md` § The libraries an app uses).
 
 While in `CLAUDE.md`, apply the diet in `project-contract.md` ("Keeping `CLAUDE.md` disciplined") —
 one screen, every fact stated once, demote to a `docs/` topic doc rather than inline. A repo

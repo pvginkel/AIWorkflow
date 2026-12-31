@@ -229,13 +229,15 @@ def changed_files(root: Path, old: str, new: str
         yield name, "text"
 
 
-def changed_names(root: Path, old: str, new: str) -> tuple[str, ...]:
+def changed_names(root: Path, old: str, new: str,
+                  *pathspecs: str) -> tuple[str, ...]:
     """The files that differ between the trees or commits `old` and `new` of
-    the repo at `root`, whatever the change is and both ends of a rename, with
-    no blob read. ValueError where git cannot say."""
+    the repo at `root`, those that `pathspecs` match where any is given,
+    whatever the change is and both ends of a rename, with no blob read.
+    ValueError where git cannot say."""
     return tuple(os.fsdecode(path) for path in _git_bytes(
         root, "diff-tree", "-r", "-z", "--no-renames", "--name-only", old,
-        new).split(b"\0") if path)
+        new, "--", *pathspecs).split(b"\0") if path)
 
 
 @functools.cache

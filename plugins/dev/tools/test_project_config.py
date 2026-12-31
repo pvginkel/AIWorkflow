@@ -178,6 +178,20 @@ def test_a_doc_gate_runs_every_test_unless_the_repo_says_it_selects():
                 "write it as `[doc_gate]`")
 
 
+def test_what_an_app_uses_is_said_only_where_the_repo_names_a_command():
+    with tempfile.TemporaryDirectory() as tmp:
+        for text in ('spec_repo = "../specs"\n', "[apps]\n"):
+            assert load(tmp, text).app_libraries is None, text
+        assert load(tmp, '[apps]\nlibraries = " scripts/uses.py --json "\n'
+                    ).app_libraries == "scripts/uses.py --json"
+        for value in ('""', "true", '["scripts/uses.py"]', "{ core = [] }"):
+            refuses(tmp, f"[apps]\nlibraries = {value}\n",
+                    "`apps.libraries`", "must be a non-empty string")
+        refuses(tmp, '[apps]\nlibrary = "x"\n', "`[apps]`", "unknown key",
+                "`library`", "Known keys: `libraries`")
+        refuses(tmp, 'apps = "x"\n', "must be a table", "write it as `[apps]`")
+
+
 def test_origin_is_taken_only_where_the_repo_says_so_and_pushes():
     """Off by default, and off where nothing is pushed. It needs neither a
     lease nor `test_phase` on."""
