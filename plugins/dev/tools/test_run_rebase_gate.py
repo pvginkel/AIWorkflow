@@ -10,6 +10,7 @@ Run: `python3 ${CLAUDE_PLUGIN_ROOT}/tools/test_run_rebase_gate.py` or via pytest
 
 import contextlib
 import io
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -17,6 +18,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import rebase_gate  # noqa: E402
+from kc_environment import MANIFEST_REL  # noqa: E402
+from loop_errors import Bailout  # noqa: E402
 from plugin_install import TOOLS_DIR  # noqa: E402
 from sweep_prompts import (  # noqa: E402
     SWEEP_KEPT_NOTE,
@@ -26,13 +29,23 @@ from sweep_prompts import (  # noqa: E402
     SWEEP_STANCE_TEST_GREEN,
 )
 from testkit_apps import EVERY_APP, VERBS, apps  # noqa: E402
-from testkit_apps_run import says, trial  # noqa: E402
+from testkit_apps_run import USES, manifest, says, trial  # noqa: E402
+from testkit_gate import apps_components  # noqa: E402
 from testkit_git import pushed, sh, with_origin  # noqa: E402
 from testkit_loop import V, agent_prompt  # noqa: E402
 from testkit_project_command import fence  # noqa: E402
-from testkit_slice import flat, load_state, phase_section, rc  # noqa: E402
+from testkit_slice import (  # noqa: E402
+    append_phase,
+    flat,
+    load_state,
+    phase_section,
+    rc,
+)
 
 API, PROJECTS_API = "apps/core/backend/api.py", "apps/projects/backend/api.py"
+FILMS, MANIFEST = "apps/films/app.py", str(MANIFEST_REL)
+# an app that is not there yet as the full test run is made
+WITH_FILMS = says({**USES, "films": ["libs/pilot-ui"]})
 CORE = ["core:backend", "core:frontend"]
 HEAD = "<the head before the rebase>"
 SINCE = "a gate of the driver's after the full test run"
@@ -43,6 +56,21 @@ BY_HAND = "## Push order\n\n- by hand — the stage's first deploy\n\n## Phases\
 def world(config=""):
     with apps(config=rc(take_origin=True) + config) as a, fence(a.tmp):
         yield a
+
+
+def listed(*names):
+    """A manifest that has the components `names` beside those of
+    `apps_components`, each in its app's folder."""
+    return "projects:\n" + "".join(
+        f'  "{name}": {{cwd: apps/{name.partition(":")[0]}}}\n'
+        for name in names)
+
+
+def by_manifest(cwd):
+    """kc's list of the repo at `cwd` by the manifest there (`listed`)."""
+    return {**apps_components(cwd), **{
+        name: Path(cwd) / at for name, at in re.findall(
+            r'"(\S+)": {cwd: (\S+)}', (Path(cwd) / MANIFEST).read_text())}}
 
 
 def rows(a):
@@ -156,8 +184,9 @@ def test_a_left_out_app_that_a_gate_ran_is_named_and_not_gated():
             assert a.full_run() == ["core"]
             a.commit(PROJECTS_API)
             answer = after(a, a.repo, path)
-            assert (f"in {a.repo}. The slice's full test run left these out, "
-                    "and a gate of the driver's ran them since:\n"
+            assert (f"in {a.repo}. The slice's full test run ran none of "
+                    "these, and "
+                    "a gate of the driver's ran them since:\n"
                     f"- projects (projects:backend): {said}\n") in answer
             assert ("- core, whole" in answer) is bool(whole), answer
             assert ("Nothing is to be gated" in answer) is not whole
@@ -182,6 +211,80 @@ def test_one_that_only_origin_changed_is_not_given():
             sh(a.repo, "rebase", "-q", "origin/main")
             sh(a.repo, "push", "-q", "origin", "main")
             assert rows(a)["repo"][3:] == ({"repo": ran},), more
+
+
+def test_an_app_that_the_slice_added_after_the_run_is_named_and_not_gated():
+    """Whether what came in touches it or not. That run did not leave it out,
+    and nothing says that it did. The root's, which has the manifest, it did
+    leave out."""
+    for path, whole, said in (
+            (FILMS, False, "a file of its own changed"),
+            ("libs/pilot-ui/button.ts", True,
+             "it uses libs/pilot-ui, which changed"),
+            ("docs/page.md", False, "nothing that came in is a file of it or "
+                                    "of a library it uses")):
+        with world(WITH_FILMS) as a:
+            a.lists["repo"] = by_manifest
+            a.phase("1", API)
+            assert a.full_run() == ["core"]
+            assert rows(a) == {"repo": (CORE, {}, "core in full test run r1")}
+            a.commit(MANIFEST, text=listed("films:app"))
+            a.commit(FILMS)
+            ran, _ = a.gate(role="delivery-gate", stem="delivery_gate")
+            assert {("repo", "films:app", verb) for verb in VERBS} <= {*ran}
+            assert rows(a) == {"repo": (
+                CORE, {}, f"core in full test run r1 and root, films in "
+                f"{SINCE}, which the log of the one before the push names, "
+                f"{a.slice_dir / 'delivery_gate_r1.log'}",
+                {"repo": ["root", "films"]})}
+            answer = after(a, a.repo, path)
+            its = answer.partition(
+                "Not gated for what came in, and not tested on this head, in "
+                f"{a.repo}. The slice's full test run ran none of these, and a "
+                "gate of the driver's ran them since:\n- root (")[2]
+            assert f"\n- films (films:app): {said}\n" in its, answer
+            assert ("- core, whole" in answer) is whole
+            assert ("Nothing is to be gated" in answer) is not whole
+            assert "films, whole" not in answer and "left out" not in answer
+
+
+def test_an_app_that_origin_alone_added_is_none_of_the_slices():
+    """What the session took in earlier and pushed. The slice's own beside it
+    is given: one that it added, by its files or by the manifest alone, and one
+    of origin's that it then changed."""
+    def of_the_slice(a, wrote=(), more=(), lists=by_manifest):
+        """What is given once origin has brought `music`, and the slice a
+        change of the files `wrote` and an app for each of `more`."""
+        a.lists["repo"] = lists
+        far = with_origin(a.tmp, a.repo)
+        a.phase("1", API)
+        assert a.full_run() == ["core"]
+        pushed(far, MANIFEST, listed("music:app"))
+        pushed(far, "apps/music/app.py", "theirs\n")
+        sh(a.repo, "fetch", "-q")
+        sh(a.repo, "rebase", "-q", "origin/main")
+        sh(a.repo, "push", "-q", "origin", "main")
+        if more:
+            a.commit(MANIFEST, text=listed("music:app", *more))
+        a.commit(*wrote)
+        return [app for given in rows(a)["repo"][3:] for app in given["repo"]]
+
+    for wrote, more, given in (
+            ((), (), []), ((FILMS,), ("films:app",), ["root", "films"]),
+            ((), ("films:app",), ["root", "films"]),
+            (("apps/music/ours.py",), (), ["music"])):
+        with world(says()) as a:
+            assert of_the_slice(a, wrote, more) == given, (wrote, more)
+            assert "[apps]" not in a.log
+    with world(says()) as a:
+        def there_alone(cwd):
+            if Path(cwd).resolve() != a.repo:
+                raise Bailout("protocol_failure", details="kc cannot list it")
+            return by_manifest(cwd)
+        assert of_the_slice(a, lists=there_alone) == ["music"]
+        assert ("[apps] repo: every app that came after full test run r1 "
+                "counts as the slice's, since the driver cannot tell what "
+                "origin brought: kc cannot list it") in a.log
 
 
 def test_every_left_out_app_is_given_where_the_driver_cannot_tell():
@@ -286,6 +389,22 @@ def test_each_repo_that_the_session_may_push_has_a_row():
         assert a.r._rebase_gate_block() == ""
 
 
+def test_a_repo_whose_manifest_went_after_the_run_has_no_app_that_kc_is_asked_for():
+    def books_by_manifest(cwd):
+        if not (Path(cwd) / MANIFEST).is_file():
+            raise Bailout("protocol_failure", details="no manifest")
+        return books(cwd)
+
+    with world(says()) as a:
+        sib = a.sibling("Library", lists=books_by_manifest)
+        a.phase("1", "books/a.py", root=sib, target="../Library")
+        a.full_run()
+        (sib / MANIFEST).unlink()
+        a.commit(root=sib)
+        assert rows(a)["Library"] == (["books:app"], {},
+                                      "books in full test run r1")
+
+
 def test_one_whose_files_another_repo_holds_is_given_for_that_one_too():
     """The slice changed it there after the full test run, and what comes in
     there is a change of it. An app with no files there is not given for it."""
@@ -306,6 +425,22 @@ def test_one_whose_files_another_repo_holds_is_given_for_that_one_too():
         assert ("- core (core:backend, core:frontend, core:client): Client "
                 "changed, which holds files of it\nNothing is to be gated"
                 ) in said, said
+
+
+def test_a_new_app_whose_files_another_repo_holds_is_given_for_that_one_too():
+    """The manifest alone has it, and what comes in there is a change of it."""
+    with world(says()) as a:
+        client = a.sibling("Client", manifest=False)
+        a.phase("1", API)
+        assert a.full_run() == ["core"]
+        real = a.lists["repo"]
+        a.lists["repo"] = lambda cwd: {**real(cwd), "films:web": client}
+        a.commit(MANIFEST, text=listed("films:web"))
+        assert rows(a)["repo"][3:] == ({"repo": ["root", "films"]},)
+        assert rows(a)["Client"] == ([], {"repo": []}, "",
+                                     {"repo": ["films"]})
+        assert ("- films (films:web): Client changed, which holds files of it\n"
+                "Nothing is to be gated") in after(a, client, "b.txt")
 
 
 def test_the_repo_that_holds_anothers_files_has_that_one_beside_it():
@@ -365,7 +500,7 @@ def rebases(t, said, path):
         before = sh(t.repo, "rev-parse", "HEAD")
         sh(t.repo, "fetch", "-q")
         sh(t.repo, "rebase", "-q", "origin/main")
-        [row] = [line for line in agent_prompt(loop).splitlines()
+        [row] = [line for line in agent_prompt(loop, -1).splitlines()
                  if "rebase_gate.py" in line]
         said.append(answers(row.split("`")[1], before))
         sh(t.repo, "push", "-q", "origin", "main")
@@ -430,6 +565,73 @@ def test_a_whole_run_names_the_app_that_the_docs_changed_as_not_tested():
         assert (f"projects in {SINCE}, which the log of the one before the push "
                 f"names, {t.slice_dir / 'delivery_gate_r1.log'}"
                 ) in flat(agent_prompt(t.r))
+
+
+def test_a_whole_run_names_the_app_that_a_later_phase_added_as_not_tested():
+    """Acceptance finds that the app is missing. The full test run is not made
+    again for its phase, the gate before the push runs it, and then others'
+    change of it comes in."""
+    with trial(WITH_FILMS) as t:
+        t.plan(phases=[phase_section("1", "The API", "core:backend")])
+        plan = t.slice_dir / "plan.md"
+        plan.write_text(plan.read_text().replace("## Phases\n", BY_HAND))
+
+        def adds(loop):
+            t.lists["repo"] = lambda cwd: {
+                **apps_components(cwd), "films:app": Path(cwd) / "apps/films"}
+            t.commit(MANIFEST, text=manifest(t.lists["repo"](t.repo), t.repo))
+            t.commit(FILMS)
+
+        said = []
+        assert t.starts([
+            (*V["exec_done"], t.writes(API)), V["review_signoff"],
+            V["doc_done"],
+            ("test-agent", {"outcome": "findings", "summary": "no films"},
+             append_phase("2", "The films", "root")),
+            (*V["exec_done"], adds), V["review_signoff"], V["doc_done"],
+            (*V["test_clean"], rebases(t, said, "apps/films/theirs.py"))
+        ]) == 0, t.log[-3000:]
+        assert t.full_runs() == [["core"]]
+        [answer] = said
+        assert (f"Spared, in {t.repo}: core. " in answer
+                and "- films (films:app): a file of its own changed\n"
+                    "Nothing is to be gated" in answer), answer
+        prompt = flat(agent_prompt(t.r, -1))
+        assert f"core in full test run r1 and root, films in {SINCE}" in prompt
+        assert "films → left out" not in prompt
+
+
+def test_a_whole_run_has_an_app_that_origin_alone_added_for_none_of_the_slices():
+    """The session of the first round took it in and pushed. Neither the full
+    test run made again for that nor the next round's session has it."""
+    with trial(says()) as t:
+        t.plan(phases=[phase_section("1", "The API", "core:backend")])
+        plan = t.slice_dir / "plan.md"
+        plan.write_text(plan.read_text().replace("## Phases\n", BY_HAND))
+        with_music = manifest({**apps_components(t.repo), "music:app":
+                               t.repo / "apps/music"}, t.repo)
+
+        def takes_music(loop):
+            t.lists["repo"] = lambda cwd: {
+                **apps_components(cwd), "music:app": Path(cwd) / "apps/music"}
+            t.others_push(MANIFEST, with_music)(loop)
+            rebases(t, [], "apps/music/app.py")(loop)
+            append_phase("2", "The gap", "core:backend")(loop)
+
+        said = []
+        assert t.starts([
+            (*V["exec_done"], t.writes(API)), V["review_signoff"],
+            V["doc_done"],
+            ("test-agent", {"outcome": "findings", "summary": "a gap"},
+             takes_music),
+            (*V["exec_done"], t.writes("apps/core/backend/gap.py")),
+            V["review_signoff"], V["doc_done"],
+            (*V["test_clean"], rebases(t, said, "apps/music/theirs.py"))
+        ]) == 0, t.log[-3000:]
+        assert t.full_runs() == [["core"], []]
+        assert t.apps_run() == {"core"}
+        [answer] = said
+        assert "music" not in answer and "Nothing is to be gated" in answer
 
 
 def test_what_a_session_pushed_last_is_in_the_base_as_the_run_left_it():

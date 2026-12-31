@@ -191,7 +191,7 @@ def test_the_key_is_the_rebased_trees_own():
             {"core": f"it uses {UI}, which changed"}, {}, [])
 
 
-# -- an app that the full test run left out and a gate ran ---------------------
+# -- an app that the full test run did not run and a gate did ------------------
 
 UNTOUCHED = "nothing that came in is a file of it or of a library it uses"
 
@@ -358,8 +358,8 @@ def test_an_app_there_that_a_gate_ran_is_named_with_the_rebased_repo():
         code, said = w.prints(client, "--before", before, "--beside", at,
                               "--gate-ran", at, "client")
         assert code == 0 and (
-            f"in {at}. The slice's full test run left these out, and a gate of "
-            "the driver's ran them since:\n- client (client:e2e, client:web): "
+            f"in {at}. The slice's full test run ran none of these, and a gate "
+            "of the driver's ran them since:\n- client (client:e2e, client:web): "
             f"Client changed, which holds files of it\n{NOTHING}\n") in said
 
 

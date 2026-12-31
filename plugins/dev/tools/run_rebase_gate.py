@@ -29,7 +29,7 @@ class RunRebaseGate:
         """The dispatch's `{rebase_block}`: a row for each repo of the run that
         the plan does not hold, one with nothing to push yet too, since the
         session may commit there. Empty where the plan holds them all."""
-        ran = {root: self._gate_ran_since(root)
+        ran = {root: self._only_gates_ran(root)
                for root, _ in self._touched_roots()}
         rows = [REBASE_GATE_ROW.format(
                     root=root, command=self._rebase_gate_command(root, ran),
@@ -44,7 +44,7 @@ class RunRebaseGate:
         the rebase. Beside it stand the run's other repos that list a component
         whose files `root` holds, each with those of the slice's apps there
         that have one. `ran` is, by its repo, each app that a gate ran and the
-        full test run left out (`_gate_ran_since`): it has those of `root` and
+        full test run did not (`_only_gates_ran`): it has those of `root` and
         of the repos beside it."""
         beside, by_gate = [], [(root, ran[root])]
         for other, _ in self._touched_roots():
@@ -69,17 +69,13 @@ class RunRebaseGate:
     def _slices_components(self, root: Path) -> dict[str, int | None]:
         """Each component of the slice's apps in the repo at `root`, with the
         full test run that ran it last. They are the apps that this run is of,
-        one that a merge left as it was among them and none that it left out.
-        Where it never took the repo in, with None for a run, they are those
-        that the slice changed there and those that the plan names, or every
-        one where the driver cannot tell what it changed."""
+        one that a merge left as it was among them, and none that it left out
+        or that came after it. Where it never took the repo in, with None for a
+        run, they are those that the slice changed there and those that the
+        plan names, or every one where the driver cannot tell what it
+        changed."""
         sweep = self.state["gate_sweep"]
-        run = (sweep.get("since") or {}).get(str(Path(root).resolve()),
-                                             sweep["run"])
-        had = {row["component"]: run for row in sweep["results"]
-               if row["repo"] == str(root)}
-        had |= {name: row["run"] for row in self._kept_rows(sweep, root)
-                for name in row["components"]}
+        had = self._components_had(sweep, root)
         if had or self._left_out_rows(sweep, root):
             return had
         if not (root / MANIFEST_REL).is_file():
@@ -87,6 +83,17 @@ class RunRebaseGate:
         apps = RepoApps(kc_environment.load_project_dirs(root), root)
         mine = self._apps_of_the_slice(root, apps)
         return {name: None for name in apps.dirs if app_of(name) in mine}
+
+    def _components_had(self, sweep: dict, root: Path) -> dict[str, int]:
+        """Each component of the repo at `root` that the full test run `sweep`
+        has results of, its own or an earlier run's, with the run that they are
+        of."""
+        run = (sweep.get("since") or {}).get(str(Path(root).resolve()),
+                                             sweep["run"])
+        had = {row["component"]: run for row in sweep["results"]
+               if row["repo"] == str(root)}
+        return had | {name: row["run"] for row in self._kept_rows(sweep, root)
+                      for name in row["components"]}
 
     def _apps_of_the_slice(self, root: Path, apps: RepoApps) -> set[str]:
         """The apps of the repo at `root` that the slice changed and those
@@ -106,9 +113,35 @@ class RunRebaseGate:
         return changed | {named.app for named in self._named_apps()
                           if named.root.resolve() == apps.root}
 
+    # -- the apps that only a gate ran -----------------------------------------
+
+    def _only_gates_ran(self, root: Path) -> list[str]:
+        """The apps of the repo at `root` that the full test run on record did
+        not run and that a gate after it did: those that it left out
+        (`_gate_ran_since`), then those that came after it (`_added_since`)."""
+        if not (root / MANIFEST_REL).is_file():
+            return []
+        return [*self._gate_ran_since(root), *self._added_since(root)]
+
+    def _added_since(self, root: Path) -> list[str]:
+        """The apps of the repo at `root` that came after the full test run on
+        record, which neither ran nor left out one of them, but for those that
+        origin alone brought (`_origins_apps`). A gate that meets such an app
+        has no green of it, and runs it whole. None where that run never took
+        the repo in: what the slice has there is `_slices_components`'s."""
+        sweep = self.state["gate_sweep"]
+        known = {*map(app_of, self._components_had(sweep, root)),
+                 *(row["app"] for row in self._left_out_rows(sweep, root))}
+        if not known:
+            return []
+        apps = RepoApps(kc_environment.load_project_dirs(root), root)
+        new = [app for app in apps.parts if app not in known]
+        origins = self._origins_apps(sweep, root, apps, new, "HEAD")
+        return [app for app in new if app not in origins]
+
     def _tested_last(self, root: Path, ran: list[str]) -> str:
         """The run that tested each of the slice's apps in the repo at `root`
-        last, and each of `ran` (`_gate_ran_since`), for what the session
+        last, and each of `ran` (`_only_gates_ran`), for what the session
         writes of one that is not tested on what it pushes. Empty in a repo of
         one app, where none is told of."""
         by_run: dict[int | None, list[str]] = {}

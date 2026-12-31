@@ -12,6 +12,7 @@ One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's 
 and its other parts through `self`.
 """
 
+import tempfile
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +23,7 @@ import loop_git
 import slice_commits
 from close_out_text import _join
 from gate_commands import gate_cmd_key
+from kc_environment import MANIFEST_REL
 from loop_errors import Bailout
 from repo_apps import RepoApps, app_of
 
@@ -327,8 +329,10 @@ class RunSweepMerge:
     def _why_others(self, at: RepoAgain) -> dict[str, str]:
         """Why an app runs that the run before left out, or that nobody had
         run: something changed it since that is not origin's, the slice changed
-        it, or the plan names it. A run that was dropped has no rows any more,
-        and what it did not leave out it had."""
+        or added it, or the plan names it. The slice's own diff holds what a
+        session took in of origin's too, and so does not say whose an app is
+        that came after that run (`_origins_apps`). A run that was dropped has
+        no rows any more, and what it did not leave out it had."""
         before, root = at.before, at.root
         ran = f"full test run r{before.get('run')}"
         out = {row["app"] for row in self._left_out_rows(before, root)}
@@ -342,6 +346,14 @@ class RunSweepMerge:
             if "results" not in before:
                 why |= dict.fromkeys(set(at.apps.parts) - out,
                                      f"in {ran} too")
+            else:
+                new = set(at.apps.parts) - out - at.stood.keys()
+                origins = self._origins_apps(before, root, at.apps, new,
+                                             at.tree)
+                why |= dict.fromkeys(
+                    new, f"it came after {ran}, and not by origin alone")
+                why = {app: said for app, said in why.items()
+                       if app not in origins}
         for named in self._named_apps():
             if named.root.resolve() == at.apps.root:
                 why.setdefault(named.app, "named by the plan")
@@ -385,6 +397,42 @@ class RunSweepMerge:
         except Bailout as e:
             raise ValueError(e.details) from None
         return tree
+
+    def _origins_apps(self, sweep: dict, root: Path, apps: RepoApps,
+                      new: Collection[str], tree: str) -> set[str]:
+        """Those of the apps `new` of the repo at `root`, which came after the
+        full test run `sweep`, that origin alone brought up to `tree`: listed by
+        the manifest as origin's commits leave it on that run's tree, and with
+        no file that anybody else changed since. Where the driver cannot tell,
+        none, which the log says."""
+        if not new:
+            return set()
+        try:
+            was = self._left_out_on(sweep, root)
+            laid = self._with_origin(root, sweep["commits"][str(root)], was)
+            if laid == was:
+                return set()
+            return (set(new) & self._apps_listed_on(root, laid)) \
+                - self._apps_between(root, apps, laid, tree)
+        except (ValueError, Bailout) as e:
+            why = e.details if isinstance(e, Bailout) else str(e)
+            self.log(f"[apps] {Path(root).name}: every app that came after "
+                     f"full test run r{sweep['run']} counts as the slice's, "
+                     "since the driver cannot tell what origin brought: "
+                     f"{why}")
+            return set()
+
+    @staticmethod
+    def _apps_listed_on(root: Path, tree: str) -> set[str]:
+        """The apps of the repo at `root` by its manifest on `tree`, which is
+        checked out nowhere: kc needs that one file to list them. ValueError or
+        a Bailout where there is none, or kc cannot read it."""
+        with tempfile.TemporaryDirectory(prefix="manifest-") as tmp:
+            at = Path(tmp) / Path(root).name
+            (at / MANIFEST_REL).parent.mkdir(parents=True)
+            (at / MANIFEST_REL).write_bytes(loop_git._git_bytes(
+                root, "show", f"{tree}:{MANIFEST_REL}"))
+            return set(map(app_of, kc_environment.load_project_dirs(at)))
 
     def _left_out_laid(self, sweep: dict, root: Path) -> tuple[str, list[dict]]:
         """The tree on which the full test run `sweep` left out apps of the repo

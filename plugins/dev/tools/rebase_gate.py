@@ -13,10 +13,11 @@ that is checked out:
 - in any other, each component whose files differ is, as a gate maps a diff;
 - where the project's answer cannot be had, both are: every app of the slice's may use what came in.
 
-An app that the slice's full test run left out, and that a gate of the driver's ran since for a
-change of it, is none of the slice's here, so it is never gated whole. In a repository whose project
-names a command for what its apps use, it is named as not tested on this head, with what of it came
-in, but for the components of it that are gated by themselves.
+An app that the slice's full test run did not run, and that a gate of the driver's ran since, is
+none of the slice's here, so it is never gated whole: that run left it out and something of it
+changed later, or it came after the run. In a repository whose project names a command for what its
+apps use, it is named as not tested on this head, with what of it came in, but for the components of
+it that are gated by themselves.
 
 A component that another repository of the run lists, and whose files this one holds, has every
 change of this one for a change of its files, as it has in the driver's run.
@@ -28,7 +29,7 @@ Usage:
 `--slice` has each component of the slice's apps in the repository. `--beside` is another repository
 of the run that lists a component whose files are in this one, with each component of those of the
 slice's apps there that have one. `--gate-ran` has the apps of one of these repositories that the
-full test run left out and a gate ran since.
+full test run did not run and a gate ran since.
 
 Exit codes: 0 the answer is printed · 2 there is none to give, stderr says why. Stdlib only.
 """
@@ -56,7 +57,7 @@ class Owed(NamedTuple):
     whole: dict[str, str]   # an app that is gated whole: why
     alone: dict[str, str]   # a component that is gated by itself: why
     spared: list[str]       # the slice's apps that are not gated
-    # an app that a gate ran and the full test run left out: what of it came in
+    # an app that a gate ran and the full test run did not: what of it came in
     gate_ran: dict[str, str]
     gone: list[str]         # those of both that the repository has no more
     unknown: str = ""       # why nobody can tell what its apps use
@@ -70,7 +71,7 @@ def owed(repo: Path, before: str, mine: Iterable[str],
     for the change between them): in `repo`, where the slice's apps have the
     components `mine`, and in each other repository of `beside`, with those of
     the slice's apps there. `ran` has the apps of each of these that the full
-    test run left out and a gate ran since. ValueError or a Bailout where
+    test run did not run and a gate ran since. ValueError or a Bailout where
     nobody can say."""
     repo = Path(repo).resolve()
     by_gate = {Path(root).resolve(): apps for root, apps in ran}
@@ -124,7 +125,7 @@ def _owed(apps: RepoApps, mine: Iterable[str], ran: Sequence[str],
     """What is gated in the repository of `apps`, where the slice's have the
     components `mine`: those of these apps that `touched` gives for what the
     project says they use, or, where it says nothing, the components
-    `differ`. The apps `ran`, which a gate ran and the full test run left out,
+    `differ`. The apps `ran`, which a gate ran and the full test run did not,
     are none of the slice's here. Each is told of but where every component of
     it is gated for its own files."""
     had: dict[str, set[str]] = {}
@@ -179,8 +180,8 @@ def told(old: str, new: str, repos: Sequence[Owed]) -> str:
                          "library they use. Not tested on this head.")
         if each.gate_ran:
             lines.append(f"Not gated for what came in, and not tested on this "
-                         f"head, in {root}. The slice's full test run left "
-                         "these out, and a gate of the driver's ran them "
+                         f"head, in {root}. The slice's full test run ran none "
+                         "of these, and a gate of the driver's ran them "
                          "since:")
             for app, why in each.gate_ran.items():
                 rest = [name for name in each.apps.parts[app]
@@ -213,8 +214,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gate-ran", nargs="+", action="append", default=[],
                         metavar=("REPO", "APP"),
                         help="one of these repositories, and each app there "
-                             "that the full test run left out and a gate of "
-                             "the driver's ran since")
+                             "that the full test run did not run and a gate "
+                             "of the driver's ran since")
     args = parser.parse_args(argv)
     try:
         print(told(*owed(args.repo, args.before, args.slice, *(

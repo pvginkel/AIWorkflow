@@ -371,22 +371,26 @@ there.
 | has several apps, and its project's command gives no answer | every app of the slice's, since any may use what came in, and each component whose files differ. The answer says why |
 
 - **The slice's apps are those of its full test run**, one that a merge of the driver's left as it was
-  among them, and none that the run left out. In a repo that run never took in they are those that the
-  slice changed there and those that its plan names, or every one where the driver cannot tell.
+  among them, and none that the run left out or that came after it. In a repo that run never took in they
+  are those that the slice changed there and those that its plan names, or every one where the driver
+  cannot tell.
 - **A component whose files the rebased repo holds and another one lists** is named with the rebased one:
   with its whole app where that is one of the slice's and the repo that lists it says what its apps use,
   and by itself where that says nothing. So a repo with no manifest can have something to gate too.
-- **An app that the run left out and that a gate of the driver's ran since**, as one that the docs or the
-  wrap-up changed, is none of the slice's here. So it is never gated whole for what came in, though a
-  merge of the driver's has it run whole. Where the project says what its apps use, nothing of it is
-  gated. In any other repo each component of it whose files differ is, as the table has it.
-- **The dispatch gives the command each such app**, and the command names it as not tested on the head
-  that is pushed, with what of it came in. Where the project's command gives no answer it names the
-  components of it that are not gated, and leaves out an app of which every one is. In a repo whose
-  project says nothing of what its apps use it names none, as it names no app that it spares there. One
-  that a commit of the session's own changed before the rebase it doesn't know of.
+- **An app that the run did not run and that a gate of the driver's ran since** is none of the slice's
+  here: one that the run left out and that the docs or the wrap-up changed, or one that a later phase
+  added. So it is never gated whole for what came in, though a merge of the driver's has it run whole.
+  Where the project says what its apps use, nothing of it is gated. In any other repo each component of
+  it whose files differ is, as the table has it.
+- **The dispatch gives the command each such app**, but none that origin's commits alone changed or
+  added, and the command names it as not tested on the head that is pushed, with what of it came in.
+  Where the project's command gives no answer it names the components of it that are not gated, and
+  leaves out an app of which every one is. In a repo whose project says nothing of what its apps use it
+  names none, as it names no app that it spares there. One that a commit of the session's own changed or
+  added before the rebase it doesn't know of.
 - **None of these is green on what goes out.** The round's hand-back names each app that is spared, that
-  such a gate ran or that the session changed so as not tested there, with the run that tested it last.
+  such a gate ran or that the session changed or added so as not tested there, with the run that tested
+  it last.
 - A procedure doc may order more after a rebase, and this takes nothing of that back.
 
 Where a build of the driver's is red behind that round, the driver follows it again once the session

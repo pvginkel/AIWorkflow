@@ -121,6 +121,8 @@ operator's rule: a change of an unrelated app needs no full test of the slice's 
   origin by then is not among it.
 - **A repo's first run for origin's commits** is of the slice's apps, and an app that came into being
   with the merge is none of those. One that has other components by now than its rows are of runs whole.
+- **An app that came into being after the run before** runs whole where the slice added it or changed a
+  file of it. One that origin alone brought stays out, also where a session took it in.
 - **A component whose files another repo holds** has them for its app's own: origin's commits there have
   the whole app run, and an app that was left out stays out.
 - **A run made again for anything else has the apps that the one before it ran**, origin's commits in it

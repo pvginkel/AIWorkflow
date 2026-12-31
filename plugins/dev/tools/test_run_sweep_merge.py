@@ -23,6 +23,7 @@ import labeller_units  # noqa: E402
 import loop_git  # noqa: E402
 import red_run  # noqa: E402
 import slice_commits  # noqa: E402
+from kc_environment import MANIFEST_REL  # noqa: E402
 from sweep_prompts import (  # noqa: E402
     SWEEP_KEPT_NOTE,
     SWEEP_LEFT_OUT_NOTE,
@@ -37,6 +38,7 @@ from testkit_slice import component_argv, flat, rc  # noqa: E402
 
 API, PROJECTS_API = "apps/core/backend/api.py", "apps/projects/backend/api.py"
 CORE = ["core:backend", "core:frontend"]
+MANIFEST = str(MANIFEST_REL)
 SELECTS = "\n[doc_gate]\nselection = true\n"
 
 
@@ -204,6 +206,33 @@ def test_an_app_that_came_with_the_merge_is_none_of_the_slices():
             **real(cwd), "films:app": Path(cwd) / "apps" / "films"}
         assert w.again("apps/films/a.py") == []
         assert a.left_out() == {"repo": ["root", "projects", "docs", "films"]}
+
+
+def test_an_app_that_came_after_the_run_is_the_slices_where_it_had_a_hand_in_it():
+    """A session took `music` in with a rebase of its own, which moves no start
+    of the slice's: the slice's diff holds it then. `films` the slice listed
+    over files that were there."""
+    for mine, runs in (((), []), (("films:app",), ["root", "films"])):
+        with world() as (w, a):
+            real = a.lists["repo"]
+            a.lists["repo"] = lambda cwd, real=real: {**real(cwd), **{
+                f"{app}:app": Path(cwd) / "apps" / app
+                for app in ("music", "films")
+                if f"{app}:app" in (Path(cwd) / MANIFEST).read_text()}}
+            w.ran([API])
+            far = w.far[str(a.repo)]
+            pushed(far, MANIFEST, "music:app\n")
+            pushed(far, "apps/music/app.py", "theirs\n")
+            sh(a.repo, "pull", "-q", "--rebase")
+            w.push()
+            if mine:
+                a.commit(MANIFEST, text="\n".join(("music:app", *mine)))
+            a.r._note_origin_come(a.repo, "main")
+            assert a.full_run(a.r._full_run_for_push) == runs, a.log[-900:]
+            assert "music" in a.left_out()["repo"]
+            assert w.kept() == {"core": 1}
+            assert ("films runs (it came after full test run r1, and not by "
+                    "origin alone)" in a.log) is bool(mine)
 
 
 def test_a_repos_first_run_for_origins_commits_is_of_the_slices_apps():
