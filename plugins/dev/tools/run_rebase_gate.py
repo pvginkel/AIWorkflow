@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The gate that a push rests on after a rebase that Acceptance's session made itself, as its
 dispatch has it where the pushes are its own: for each repo the command that names it
-(rebase_gate.py), with the slice's apps there and the run that tested each of them last.
+(rebase_gate.py), with the slice's apps there, those that only a gate ran, and what tested each of
+them last.
 
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
@@ -28,19 +29,24 @@ class RunRebaseGate:
         """The dispatch's `{rebase_block}`: a row for each repo of the run that
         the plan does not hold, one with nothing to push yet too, since the
         session may commit there. Empty where the plan holds them all."""
+        ran = {root: self._gate_ran_since(root)
+               for root, _ in self._touched_roots()}
         rows = [REBASE_GATE_ROW.format(
-                    root=root, command=self._rebase_gate_command(root),
-                    tested=self._tested_last(root))
+                    root=root, command=self._rebase_gate_command(root, ran),
+                    tested=self._tested_last(root, ran[root]))
                 for root, _ in delivery_repos._repos(self)]
         return (REBASE_GATE_BLOCK.format(rows="\n".join(rows)) if rows
                 else "")
 
-    def _rebase_gate_command(self, root: Path) -> str:
+    def _rebase_gate_command(self, root: Path, ran: dict[Path, list[str]]
+                             ) -> str:
         """The command for the repo at `root`, ready but for the head before
         the rebase. Beside it stand the run's other repos that list a component
         whose files `root` holds, each with those of the slice's apps there
-        that have one."""
-        beside: list[str] = []
+        that have one. `ran` is, by its repo, each app that a gate ran and the
+        full test run left out (`_gate_ran_since`): it has those of `root` and
+        of the repos beside it."""
+        beside, by_gate = [], [(root, ran[root])]
         for other, _ in self._touched_roots():
             its = {app_of(name) for name, repo in
                    self._held_elsewhere(other).items()
@@ -49,12 +55,16 @@ class RunRebaseGate:
                 beside += ["--beside", str(other), *(
                     name for name in self._slices_components(other)
                     if app_of(name) in its)]
+                by_gate.append((other, [app for app in ran[other]
+                                        if app in its]))
         mine = list(self._slices_components(root))
         return " ".join(filter(None, (
             shlex.join(["python3", str(TOOLS_DIR / "rebase_gate.py"),
                         str(root)]),
             "--before <the head before the rebase>",
-            shlex.join([*(["--slice", *mine] if mine else []), *beside]))))
+            shlex.join([*(["--slice", *mine] if mine else []), *beside, *(
+                word for repo, apps in by_gate if apps
+                for word in ("--gate-ran", str(repo), *apps))]))))
 
     def _slices_components(self, root: Path) -> dict[str, int | None]:
         """Each component of the slice's apps in the repo at `root`, with the
@@ -96,20 +106,27 @@ class RunRebaseGate:
         return changed | {named.app for named in self._named_apps()
                           if named.root.resolve() == apps.root}
 
-    def _tested_last(self, root: Path) -> str:
+    def _tested_last(self, root: Path, ran: list[str]) -> str:
         """The run that tested each of the slice's apps in the repo at `root`
-        last, for what the session writes of one that it is spared. Empty in a
-        repo of one app, where none is."""
+        last, and each of `ran` (`_gate_ran_since`), for what the session
+        writes of one that is not tested on what it pushes. Empty in a repo of
+        one app, where none is told of."""
         by_run: dict[int | None, list[str]] = {}
         for name, run in self._slices_components(root).items():
             by_run.setdefault(run, []).append(app_of(name))
-        if not any(app != ROOT_APP for apps in by_run.values()
-                   for app in apps):
+        if not ran and not any(app != ROOT_APP for apps in by_run.values()
+                               for app in apps):
             return ""
         gate = delivery_told._last_gates(self).get(str(root))
-        return REBASE_GATE_TESTED.format(runs=_join([
-            f"{', '.join(dict.fromkeys(apps))} in "
-            + (f"full test run r{run}" if run is not None else
-               "the driver's gate before the push"
-               + (f", {delivery_told._gate_log(self, gate)}" if gate else ""))
-            for run, apps in by_run.items()]))
+        log = delivery_told._gate_log(self, gate) if gate else None
+        said = [f"{', '.join(dict.fromkeys(apps))} in "
+                + (f"full test run r{run}" if run is not None else
+                   "the driver's gate before the push"
+                   + (f", {log}" if log else ""))
+                for run, apps in by_run.items()]
+        if ran:
+            said.append(f"{', '.join(ran)} in a gate of the driver's after the "
+                        "full test run"
+                        + (", which the log of the one before the push names, "
+                           f"{log}" if log else ""))
+        return REBASE_GATE_TESTED.format(runs=_join(said))

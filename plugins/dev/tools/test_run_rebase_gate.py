@@ -25,7 +25,7 @@ from sweep_prompts import (  # noqa: E402
     SWEEP_STANCE_REVIEW_GREEN,
     SWEEP_STANCE_TEST_GREEN,
 )
-from testkit_apps import EVERY_APP, apps  # noqa: E402
+from testkit_apps import EVERY_APP, VERBS, apps  # noqa: E402
 from testkit_apps_run import says, trial  # noqa: E402
 from testkit_git import pushed, sh, with_origin  # noqa: E402
 from testkit_loop import V, agent_prompt  # noqa: E402
@@ -35,6 +35,7 @@ from testkit_slice import flat, load_state, phase_section, rc  # noqa: E402
 API, PROJECTS_API = "apps/core/backend/api.py", "apps/projects/backend/api.py"
 CORE = ["core:backend", "core:frontend"]
 HEAD = "<the head before the rebase>"
+SINCE = "a gate of the driver's after the full test run"
 BY_HAND = "## Push order\n\n- by hand — the stage's first deploy\n\n## Phases\n"
 
 
@@ -47,20 +48,26 @@ def world(config=""):
 def rows(a):
     """The dispatch's rows, by the repo's name: (the slice's components there,
     the other repos with theirs, what it says of the run that tested them
-    last)."""
+    last), and behind those, where it gives any, the apps that a gate alone
+    ran, by their repo."""
     out = {}
     lines = a.r._rebase_gate_block().splitlines()
-    for line in lines[3:]:
+    for line in lines[4:]:
         root, _, rest = line.removeprefix("  - ").partition(": `")
         command, _, last = rest.partition("`")
         opening = f"python3 {TOOLS_DIR / 'rebase_gate.py'} {root} --before {HEAD}"
         assert command.startswith(opening), line
-        own, *beside = " ".join(shlex.split(
-            command.removeprefix(opening))).split("--beside ")
-        others = {Path(at).name: parts for at, *parts in
-                  (each.split() for each in beside)}
-        out[Path(root).name] = (own.split()[1:], others,
-                                last.removeprefix(". Tested last: "))
+        given = {"slice": {}, "beside": {}, "gate-ran": {}}
+        for each in " ".join(shlex.split(
+                command.removeprefix(opening))).split("--")[1:]:
+            flag, *words = each.split()
+            if flag == "slice":
+                words = [root, *words]
+            given[flag][Path(words[0]).name] = words[1:]
+        name = Path(root).name
+        out[name] = (given["slice"].get(name, []), given["beside"],
+                     last.removeprefix(". Tested last: "),
+                     *filter(None, [given["gate-ran"]]))
     return out
 
 
@@ -114,14 +121,81 @@ def test_the_slices_apps_are_those_of_its_full_test_run():
 
 
 def test_an_app_that_the_run_left_out_is_none_of_them():
-    """Nor once the slice changes it: the gate before the push has run it whole
-    by then."""
+    """Nor once the slice changes it. It is given beside them then, with the
+    gate before the push, which has run it whole."""
     with world(says()) as a:
         assert a.full_run() == []
         assert a.left_out() == {"repo": EVERY_APP}
         assert rows(a) == {"repo": ([], {}, "")}
         a.phase("1", "docs/page.md")
-        assert rows(a) == {"repo": ([], {}, "")}
+        assert rows(a) == {"repo": ([], {}, f"docs in {SINCE}",
+                                    {"repo": ["docs"]})}
+    with world(says()) as a:
+        a.phase("1", API)
+        a.full_run()
+        a.commit(PROJECTS_API)
+        a.gate(role="delivery-gate", stem="delivery_gate")
+        assert rows(a) == {"repo": (
+            CORE, {}, f"core in full test run r1 and projects in {SINCE}, which "
+            "the log of the one before the push names, "
+            f"{a.slice_dir / 'delivery_gate_r1.log'}",
+            {"repo": ["projects"]})}
+
+
+def test_a_left_out_app_that_a_gate_ran_is_named_and_not_gated():
+    """Whether what came in touches it or not, and no word that it is spared
+    the gate for having nothing to do with that."""
+    for path, whole, said in (
+            (PROJECTS_API, None, "a file of its own changed"),
+            ("apps/core/libs/chat/chat.ts", "a file of its own changed",
+             "it uses apps/core/libs/chat, which changed"),
+            ("docs/page.md", None, "nothing that came in is a file of it or of "
+                                   "a library it uses")):
+        with world(says()) as a:
+            a.phase("1", API)
+            assert a.full_run() == ["core"]
+            a.commit(PROJECTS_API)
+            answer = after(a, a.repo, path)
+            assert (f"in {a.repo}. The slice's full test run left these out, "
+                    "and a gate of the driver's ran them since:\n"
+                    f"- projects (projects:backend): {said}\n") in answer
+            assert ("- core, whole" in answer) is bool(whole), answer
+            assert ("Nothing is to be gated" in answer) is not whole
+            assert (f"Spared, in {a.repo}: core. " in answer) is not whole
+            assert "projects, whole" not in answer
+
+
+def test_one_that_only_origin_changed_is_not_given():
+    """What the session itself took in and pushed is origin's too, in the round
+    after it. Where the project's answer cannot be had the gate runs such an
+    app, and so it is given."""
+    for more, ran in ((says(), ["docs"]),
+                      ('\n[apps]\nlibraries = "exit 1"\n',
+                       ["projects", "docs"])):
+        with world(more) as a:
+            far = with_origin(a.tmp, a.repo)
+            a.phase("1", API)
+            assert a.full_run() == ["core"]
+            a.commit("docs/page.md", subject="the docs")
+            pushed(far, PROJECTS_API, "theirs\n")
+            sh(a.repo, "fetch", "-q")
+            sh(a.repo, "rebase", "-q", "origin/main")
+            sh(a.repo, "push", "-q", "origin", "main")
+            assert rows(a)["repo"][3:] == ({"repo": ran},), more
+
+
+def test_every_left_out_app_is_given_where_the_driver_cannot_tell():
+    """A gate leaves none out then."""
+    with world(says()) as a:
+        a.phase("1", API)
+        a.full_run()
+        assert rows(a) == {"repo": (CORE, {}, "core in full test run r1")}
+        del a.sweep["trees"]
+        assert rows(a)["repo"][3:] == ({"repo": ["root", "projects", "docs"]},)
+        assert ("[acceptance] repo: every app that the full test run left out "
+                "counts as run by a gate since, since the driver cannot tell "
+                "what changed there: full test run r1 kept no tree of it"
+                ) in a.log
 
 
 def test_a_repo_of_one_app_is_told_of_no_run():
@@ -210,6 +284,28 @@ def test_each_repo_that_the_session_may_push_has_a_row():
             "## Phases", "## Push holds\n\n- ../Chart — later\n- root — later"
                          "\n\n## Phases"))
         assert a.r._rebase_gate_block() == ""
+
+
+def test_one_whose_files_another_repo_holds_is_given_for_that_one_too():
+    """The slice changed it there after the full test run, and what comes in
+    there is a change of it. An app with no files there is not given for it."""
+    with world(says()) as a:
+        client = a.sibling("Client", manifest=False)
+        real = a.lists["repo"]
+        a.lists["repo"] = lambda cwd: {**real(cwd), "core:client": client}
+        a.phase("1", PROJECTS_API)
+        assert a.full_run() == ["projects"]
+        assert rows(a)["Client"] == ([], {"repo": []}, "")
+        a.commit("a.txt", root=client)
+        a.commit("docs/page.md")
+        assert rows(a) == {
+            "repo": (["projects:backend"], {}, "projects in full test run r1 "
+                     f"and core, docs in {SINCE}", {"repo": ["core", "docs"]}),
+            "Client": ([], {"repo": []}, "", {"repo": ["core"]})}
+        said = after(a, client, "b.txt")
+        assert ("- core (core:backend, core:frontend, core:client): Client "
+                "changed, which holds files of it\nNothing is to be gated"
+                ) in said, said
 
 
 def test_the_repo_that_holds_anothers_files_has_that_one_beside_it():
@@ -304,10 +400,36 @@ def test_a_whole_run_whose_session_delivers_has_it_gate_what_came_in_touched():
             assert ("Spared, in" in answer) is spared
             prompt = flat(agent_prompt(t.r))
             assert flat(SWEEP_REBASE_NOTE) in prompt
-            assert "so after one you gate what the command given for that " \
-                "repo names, and no more of these suites than your procedure " \
-                "doc orders beside it" in prompt
+            assert "so after one you run the gate that the command given for " \
+                "that repo names, and no more of these suites than your " \
+                "procedure doc orders beside it" in prompt
             assert "core in full test run r1" in prompt
+
+
+def test_a_whole_run_names_the_app_that_the_docs_changed_as_not_tested():
+    """The full test run left it out, the gate before the push ran it, and then
+    others' change of it comes in."""
+    with trial(says()) as t:
+        t.plan(phases=[phase_section("1", "The API", "core:backend")])
+        plan = t.slice_dir / "plan.md"
+        plan.write_text(plan.read_text().replace("## Phases\n", BY_HAND))
+        said = []
+        assert t.starts([
+            (*V["exec_done"], t.writes(API)), V["review_signoff"],
+            (*V["doc_done"], t.writes("apps/projects/NOTES.md")),
+            (*V["test_clean"], rebases(t, said, PROJECTS_API))
+        ]) == 0, t.log[-3000:]
+        assert t.full_runs() == [["core"]]
+        assert t.before_push() == (
+            [("repo", "projects:backend", verb) for verb in VERBS],
+            ["root", "docs"])
+        [answer] = said
+        assert (f"Spared, in {t.repo}: core. " in answer
+                and "- projects (projects:backend): a file of its own changed\n"
+                    "Nothing is to be gated" in answer), answer
+        assert (f"projects in {SINCE}, which the log of the one before the push "
+                f"names, {t.slice_dir / 'delivery_gate_r1.log'}"
+                ) in flat(agent_prompt(t.r))
 
 
 def test_what_a_session_pushed_last_is_in_the_base_as_the_run_left_it():

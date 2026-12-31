@@ -117,7 +117,7 @@ def test_a_moved_origin_is_taken_and_swept_before_the_lease_and_the_agent_told()
                 f"at `{tip[:12]}` and ran the gate sweep below on the "
                 "result, so the rebase there that your procedure doc orders is "
                 "owed only where origin has moved since, and after it the gate "
-                "of what the command given for that repo names."
+                "that the command given for that repo names."
                 ) in flat(agent_prompt(r))
         assert not any("before this session the driver" in p
                        for role, p in r.prompts if role != "test-agent")
@@ -219,7 +219,7 @@ def test_a_conflict_before_the_test_phase_is_left_whole_and_the_agent_told_why()
         assert (f"- {repo}: origin/main holds 1 commit(s) the local main "
                 f"lacks, up to `{seen['tip'][:12]}`, and the driver left them "
                 f"out: {why}. The rebase there that your procedure doc orders "
-                "is yours, and so is the gate after it, of what the command "
+                "is yours, and so is the gate after it, which the command "
                 "given for that repo names.") \
             in flat(agent_prompt(r))
 
@@ -361,7 +361,7 @@ def test_a_shared_repos_base_is_merged_with_origin_before_the_test_phase():
         assert ("before this session the driver merged origin/main into main "
                 f"at `{tip[:12]}`, so the rebase there that your procedure "
                 "doc orders is owed only where origin has moved since, and "
-                "after it the gate of what the command given for that repo "
+                "after it the gate that the command given for that repo "
                 "names. No gate sweep covers that repo, so what else your "
                 "procedure doc has you check there is still yours.") \
             in flat(r._test_origin_line(1))

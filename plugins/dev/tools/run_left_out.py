@@ -179,6 +179,28 @@ class RunLeftOut:
         out = {name for names, _ in left.values() for name in names}
         return [name for name in components if name not in out]
 
+    def _gate_ran_since(self, root: Path) -> list[str]:
+        """The apps of the repo at `root` that the full test run on record left
+        out and that a gate after it runs whole by now, for what changed of
+        them since (`_still_left_out`). Where the driver cannot tell they are
+        all that it left out, as such a gate then has them."""
+        sweep = self.state.get("gate_sweep") or {}
+        rows = self._left_out_rows(sweep, root)
+        if not rows:
+            return []
+        apps = RepoApps(kc_environment.load_project_dirs(root), root)
+        try:
+            changed = self._apps_from(
+                root, apps, *self._left_out_but_for_origin(sweep, root),
+                "HEAD")
+        except (ValueError, Bailout) as e:
+            why = e.details if isinstance(e, Bailout) else str(e)
+            self.log(f"[acceptance] {apps.root.name}: every app that the full "
+                     "test run left out counts as run by a gate since, since "
+                     f"the driver cannot tell what changed there: {why}")
+            return [row["app"] for row in rows]
+        return [row["app"] for row in rows if row["app"] in changed]
+
     # -- never a green ---------------------------------------------------------
 
     def _was_left_out(self, root: Path | str, component: str | None) -> bool:

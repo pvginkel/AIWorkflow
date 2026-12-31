@@ -247,27 +247,27 @@ TEST_ORIGIN_TAKEN = """\
 TEST_ORIGIN_SWEPT = """ and
   ran the gate sweep below on the result, so the rebase there that your
   procedure doc orders is owed only where origin has moved since, and after it
-  the gate of what the command given for that repo names\
+  the gate that the command given for that repo names\
 """
 # The same of a repo that has an app which that run left as an earlier one had it.
 TEST_ORIGIN_SWEPT_IN_PART = """ and
   made the gate sweep below again on the result, but for the apps it marks NOT
   TESTED there, so the rebase there that your procedure doc orders is owed only
-  where origin has moved since, and after it the gate of what the command given
-  for that repo names\
+  where origin has moved since, and after it the gate that the command given for
+  that repo names\
 """
 TEST_ORIGIN_UNSWEPT = """, so
   the rebase there that your procedure doc orders is owed only where origin
-  has moved since, and after it the gate of what the command given for that
-  repo names. No gate sweep covers that repo, so what else your procedure doc
+  has moved since, and after it the gate that the command given for that repo
+  names. No gate sweep covers that repo, so what else your procedure doc
   has you check there is still yours\
 """
 # Where it left origin's commits out: `{why}` as its log says it.
 TEST_ORIGIN_LEFT = """\
 - {root}: origin/{base} holds {behind} commit(s) the local {base} lacks, up to
   `{origin}`, and the driver left them out: {why}. The rebase there that your
-  procedure doc orders is yours, and so is the gate after it, of what the
-  command given for that repo names.
+  procedure doc orders is yours, and so is the gate after it, which the command
+  given for that repo names.
 """
 
 # Acceptance's `{rebase_block}` where its session pushes (run_rebase_gate.py):
@@ -276,9 +276,10 @@ TEST_ORIGIN_LEFT = """\
 # the rule on. `{tested}` is REBASE_GATE_TESTED in a repo with several apps,
 # else empty.
 REBASE_GATE_BLOCK = """\
-- After a rebase of yours the push rests on your own gate, on the head you push,
-  of what this command names for that repo, asked on that very head. An app of
-  the slice's that it spares is not tested there:
+- After a rebase of yours the push rests on the gate that this command names for
+  that repo. Ask it on the head you push, and run that gate there yourself. An
+  app that it spares is not tested there, and neither is one that it gives as
+  run by a gate of the driver's:
 {rows}
 """
 REBASE_GATE_ROW = "  - {root}: `{command}`{tested}"

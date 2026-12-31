@@ -52,13 +52,16 @@ them — anything the dispatch does not pre-authorize stays operator-gated.
    may push. Run it once the rebase is made and what that calls for is committed, a renumbered
    migration among it. It takes the head before the rebase, or, where you rebase again and no gate
    went green in between, the head before the first of them, and goes by what changed since.
-   Gate every component it names, an app it names whole with `lint`, `build` and `test` of each of
-   its components, and nothing else for the rebase but what your procedure doc orders beside it. An
-   app that it spares is not tested on what you push. Your hand-back's `summary` names it as that,
-   with the run that tested it last, and no result of it is evidence of a green suite on the pushed
-   tree. Where the driver took origin into a repo, or left it out, your dispatch says what of
-   the rebase and its gate is still owed there. A red there that the rebase itself moved, such as a
-   moved import or a renamed call, is mechanical breakage (rule 3); any other is a finding.
+   Gate every component it has under `Gate`, an app that stands there whole with `lint`, `build` and
+   `test` of each of its components, and nothing else for the rebase but what your procedure doc
+   orders beside it. An app that it spares is not tested on what you push. Neither is one that it
+   gives as run by a gate of the driver's, since that gate ran before your rebase, nor one marked
+   left out that a commit of yours changed before the rebase, which the command doesn't know of.
+   Your hand-back's `summary` names each of these as that, with the run that tested it last, and no
+   result of one is evidence of a green suite on the pushed tree. Where the driver took origin into a
+   repo, or left it out, your dispatch says what of the rebase and its gate is still owed there. A
+   red there that the rebase itself moved, such as a moved import or a renamed call, is mechanical
+   breakage (rule 3); any other is a finding.
 5. **Findings route exactly as your dispatch's bar states.** One that becomes a phase goes into the
    plan where it belongs in document order. A finding on a criterion you ruled `fail` is a phase that
    names the criterion, in every generation, never only a close-out entry. What the bar sends to the

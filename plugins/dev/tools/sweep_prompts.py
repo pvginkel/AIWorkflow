@@ -38,9 +38,9 @@ SWEEP_STANCE_TEST_GREEN = """\
 {every_row} is GREEN: those suites pass, as an established input — do
 not re-run them to confirm it. A `nothing ran` row found nothing to run and
 proves nothing. Targeted runs remain yours where they buy a
-finding. A rebase produces a tree nothing has run against, so after one you gate
-what the command given for that repo names, and no more of these suites than
-your procedure doc orders beside it. One
+finding. A rebase produces a tree nothing has run against, so after one you run
+the gate that the command given for that repo names, and no more of these suites
+than your procedure doc orders beside it. One
 principle, no special cases: a branch whose gates are red is not pushed —
 a red you find after the rebase routes as a finding, without pushing.\
 """
@@ -123,8 +123,8 @@ driver's gate before the push runs.\
 # Follows either of the two notes where the session pushes.
 SWEEP_REBASE_NOTE = """\
 What is said here of an app marked so is about the run above. After a rebase of
-yours you gate what the command given for that repo names, also where that is
-such an app or a component of one.\
+yours you run the gate that the command given for that repo names, also where
+that is the gate of such an app or of a component of one.\
 """
 
 # The stance of a run that has no row of its own since it left every app out, or

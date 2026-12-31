@@ -155,7 +155,8 @@ def test_gate_sweep_report_rides_the_review_and_test_dispatches():
         assert f"{PROJECT} test → GREEN" in test_prompt
         assert "do not re-run them to confirm it" in test_prompt
         assert ("A rebase produces a tree nothing has run against, so after "
-                "one you gate what the command given for that repo names"
+                "one you run the gate that the command given for that repo "
+                "names"
                 ) in test_prompt
         assert "a branch whose gates are red is not pushed" in test_prompt
 

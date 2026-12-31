@@ -191,6 +191,62 @@ def test_the_key_is_the_rebased_trees_own():
             {"core": f"it uses {UI}, which changed"}, {}, [])
 
 
+# -- an app that the full test run left out and a gate ran ---------------------
+
+UNTOUCHED = "nothing that came in is a file of it or of a library it uses"
+
+
+def test_an_app_that_a_gate_ran_is_named_beside_the_gate_and_never_in_it():
+    """With what of it came in, or that nothing did."""
+    for path, core, projects in (
+            (PROJECTS_API, None, ITS_OWN),
+            (f"{UI}/button.ts", *[f"it uses {UI}, which changed"] * 2),
+            ("docs/page.md", None, UNTOUCHED)):
+        with world() as w:
+            before = w.rebased(path)
+            _, _, [here] = rebase_gate.owed(
+                w.repo, before, CORE, ran=[(w.repo, ["projects"])])
+            assert here.whole == ({"core": core} if core else {}), path
+            assert here.gate_ran == {"projects": projects}
+            assert here.spared == ([] if core else ["core"])
+            assert here.alone == {} and here.gone == []
+
+
+def test_where_the_answer_cannot_be_had_it_is_named_for_what_is_not_gated():
+    """Each component whose files differ is gated then, one of such an app's
+    too. An app of which every one is, is not told of as not tested."""
+    with world(command="exit 1") as w:
+        before = w.rebased("apps/core/docs/page.md", PROJECTS_API)
+        code, said = w.prints(
+            w.repo, "--before", before, "--slice", *CORE,
+            "--gate-ran", w.repo, "projects", "docs")
+        assert code == 0 and (
+            f"Gate, in {w.repo}:\n- core, whole (core:backend, core:frontend): "
+            f"it may use what came in\n- projects:backend: {DIFFER}\n"
+            f"- docs:core: {DIFFER}\n") in said, said
+        assert "ran them since:\n- docs (docs:root): it may use what came in\n" \
+            in said, said
+        assert "- projects (" not in said
+
+
+def test_where_the_project_says_nothing_it_is_named_no_more_than_a_spared_one():
+    with world(answer=None) as w:
+        code, said = w.prints(
+            w.repo, "--before", w.rebased(PROJECTS_API), "--slice", *CORE,
+            "--gate-ran", w.repo, "projects", "docs")
+        assert code == 0 and said.splitlines()[1:] == [
+            f"Gate, in {w.repo}:", f"- projects:backend: {DIFFER}"]
+
+
+def test_one_that_is_gone_with_the_rebase_is_said_to_be():
+    with world() as w:
+        code, said = w.prints(
+            w.repo, "--before", w.rebased("docs/page.md"), "--gate-ran",
+            w.repo, "films")
+        assert code == 0 and said.splitlines()[1:] == [
+            f"No more in {w.repo}: films.", NOTHING]
+
+
 # -- a project that says nothing -----------------------------------------------
 
 def test_with_no_key_each_component_whose_files_differ_is_gated():
@@ -244,7 +300,9 @@ def test_without_an_answer_every_app_of_the_slices_is_gated_and_what_differs():
                 {"core": "it may use what came in"},
                 {"docs:core": DIFFER, "docs:root": DIFFER}, []), command
             code, said = w.prints(w.repo, "--before", before, "--slice", *CORE)
-            assert code == 0 and f"No app of {w.repo} is spared" in said
+            assert code == 0 and (
+                f"No app of the slice's is spared in {w.repo}, since nobody "
+                "can tell what the apps there use: ") in said
             assert why in said, said
     with world() as w:      # a file that does not load
         edit(w.repo, ".aiworkflowrc", "nonsense = 1\n")
@@ -289,6 +347,20 @@ def test_a_component_that_another_repo_lists_is_gated_for_the_one_with_its_files
             before = w.rebased("theirs.txt", root=client)
             assert w.asks(before, root=client, beside=[(at, mine)]) == {
                 "Client": ({}, {}, []), "Server": answer}, (command, mine)
+
+
+def test_an_app_there_that_a_gate_ran_is_named_with_the_rebased_repo():
+    """The repository that lists it is asked about for what this one holds of
+    it."""
+    with world() as w:
+        client, at = server(w, printing({"root": [], "api": [], "client": []}))
+        before = w.rebased("theirs.txt", root=client)
+        code, said = w.prints(client, "--before", before, "--beside", at,
+                              "--gate-ran", at, "client")
+        assert code == 0 and (
+            f"in {at}. The slice's full test run left these out, and a gate of "
+            "the driver's ran them since:\n- client (client:e2e, client:web): "
+            f"Client changed, which holds files of it\n{NOTHING}\n") in said
 
 
 def test_one_whose_files_another_repo_holds_is_none_of_this_ones():
