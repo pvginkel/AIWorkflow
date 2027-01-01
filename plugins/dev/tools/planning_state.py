@@ -17,6 +17,7 @@ from datetime import datetime
 
 import debrief
 import loop_basics
+import loop_log
 import pilot_steps
 import project_config
 import run_records
@@ -149,7 +150,7 @@ class PlanningState:
 
     def _emit(self, line: str) -> None:
         if self._log_file is None:
-            self._log_file = open(self.log_path, "a", buffering=1)
+            self._log_file = loop_log.open_log(self.log_path)
         self._log_file.write(line + "\n")
         if self.verbose:
             print(line, flush=True)

@@ -279,6 +279,7 @@ else: its methods are those of the classes it inherits, each in a module of its 
 - `loop_git.py` — git where `RunLoop.git` does not fit
 - `loop_halts.py` — Pilot's halt file and the account's usage limits
 - `loop_locks.py` — the devlock, the slice lock, and who holds one
+- `loop_log.py` — a loop's log, opened anew where another session has replaced it
 - `kc_session.py` — one headless `kc` session: its flags, its environment, its turn
 - `kc_environment.py` — the components, checkouts, tools and services `kc` says there are
 - `repo_apps.py` — the apps of a repo, by its components' names and folders, and whose a file is

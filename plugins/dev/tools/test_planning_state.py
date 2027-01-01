@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kc_session  # noqa: E402
 import planning_basics  # noqa: E402
 import run_records  # noqa: E402
+from testkit_loop_log import THEIRS, replaced  # noqa: E402
 from testkit_plan_loop import (  # noqa: E402
     INCOMING,
     NO_ANSWER,
@@ -317,6 +318,24 @@ def test_a_fold_pass_and_a_pass_after_questions_are_their_kinds():
         assert kinds(slice_dir) == [("plan-writer", 1, "first"),
                                     ("plan-writer", 2, "first"),
                                     ("plan-reviewer", 1, None)]
+
+
+def test_a_plan_log_replaced_under_a_loop_has_the_rest_of_the_planning():
+    """As a run's log.txt (test_run_state.py)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, was = make_slice(tmp), []
+
+        def writes(loop):
+            W_DONE[2](loop)
+            was.append(replaced(loop.log_path))
+
+        loop = ScriptedLoop(slice_dir, [(*W_DONE[:2], writes), R_GO])
+        assert run_to_exit(loop) == 0
+        log = (slice_dir / "plan_log.txt").read_text()
+        assert log.startswith(THEIRS)
+        assert "plan complete" in log
+        with was[0] as old:
+            assert "plan complete" not in old.read()
 
 
 if __name__ == "__main__":

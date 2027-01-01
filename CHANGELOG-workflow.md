@@ -4,6 +4,21 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2027-01-01 — A loop's log that another session replaced is opened anew (v0.11.5, AIWF-447)
+
+Once a slice's folder is committed, its `log.txt` is tracked. A `git stash` or a `git pull --rebase
+--autostash` by any session in the shared spec repo then puts a new file at its path, and a loop that
+ran went on writing to the old one. PilotApp slice 110's log lost its last 46 minutes that way: the
+push, the build, the roll and all of Acceptance. The operator ruled the change on 2027-01-01.
+
+- **Both loops look before each line they write,** and open `log.txt` or `plan_log.txt` anew where its
+  path has another file, or none. A detached driver's stderr, which is the same log, does so too. The
+  new module is `loop_log.py`, and `runner-state.md` § One driver per slice folder has the rule.
+- **Where the log can't be opened anew,** as in a folder that was moved, the line goes to the file that
+  was open, and the loop goes on.
+
+**What a project changes:** nothing.
+
 ## 2027-01-01 — The names of the environment's variables are listed with `compgen -e` (v0.11.4, AIWF-449)
 
 The plan-preparer and the plan-slice skill told an agent to list them with `env | cut -d= -f1`. `cut`

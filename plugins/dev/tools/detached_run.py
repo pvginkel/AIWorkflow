@@ -24,6 +24,7 @@ import traceback
 from pathlib import Path
 
 import loop_locks
+import loop_log
 import pilot_steps
 import step_lists
 from loop_basics import _clip, _read_json
@@ -84,8 +85,8 @@ def detach(body, log_path: Path) -> tuple[int | None, int, str]:
     when it exited before that. `text` is what it wrote to stderr until
     then: until `started()` its stderr is the handshake pipe, so a refusal
     reaches the caller as it does an attached run; after it, stderr is
-    log.txt, appended to, so no traceback is lost. The grandchild never
-    returns into the caller's stack.
+    log.txt (`loop_log.take_stderr`), so no traceback is lost. The grandchild
+    never returns into the caller's stack.
 
     Beside another thread it refuses, with code 1: the child is a fork with
     no exec, where a lock that thread held stays held for good, and a child
@@ -154,9 +155,7 @@ def _detached_child(body, log_path: Path, pipe_fd: int) -> None:
         nonlocal started
         sys.stderr.flush()
         os.write(pipe_fd, DETACH_MARK + f"started {os.getpid()}\n".encode())
-        log = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
-        os.dup2(log, 2)
-        os.close(log)
+        loop_log.take_stderr(log_path)
         os.close(pipe_fd)
         started = True
 

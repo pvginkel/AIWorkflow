@@ -497,3 +497,9 @@ they found, while it lives: on this host, a process with its pid that is no zomb
 its `started` (30 s slack), a later one being a pid reused since. `wait` counts such a driver as running and
 `status` names it. A driver recorded on another host is not checked: its pod's process table is not this
 one's, and the flock alone speaks for it there.
+
+**The log is whichever file is at its path.** A `git stash` or a `git pull --rebase --autostash` of any
+session in the spec repo's tree replaces a tracked `log.txt` too. So a driver looks before each line it
+writes, and opens the log anew where the path has another file, or none (`tools/loop_log.py`). The stderr
+of a detached driver, which is the log as well, goes by the same rule, and so does the plan loop's
+`plan_log.txt`.

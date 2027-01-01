@@ -46,6 +46,7 @@ from testkit_loop import (  # noqa: E402
     V,
     run_to_exit,
 )
+from testkit_loop_log import THEIRS, replaced  # noqa: E402
 from testkit_plugin_install import OURS  # noqa: E402
 from testkit_script import (  # noqa: E402
     DONE,
@@ -782,6 +783,24 @@ def test_every_sweep_that_ran_is_kept_whole_by_its_run_number():
             == [f"r{sweep['run']}.json"]
         assert json.loads((rec.of(slice_dir) / "sweeps"
                            / f"r{sweep['run']}.json").read_text()) == sweep
+
+
+def test_a_log_replaced_under_a_run_has_the_rest_of_the_run():
+    """A `git stash` or a pull of another session in the shared spec repo puts
+    a new file at log.txt. PilotApp slice 110's run went on writing to the old
+    one, and its last 46 minutes were in no file."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp)
+        was = []
+        r = ScriptedLoop(slice_dir, [
+            (*V["exec_done"], lambda loop: was.append(replaced(loop.log_path))),
+            V["review_signoff"], *TAIL], repo_root=repo)
+        assert run_to_exit(r) == 0
+        log = (slice_dir / "log.txt").read_text()
+        assert log.startswith(THEIRS)
+        assert f"slice {r.slice_name} complete" in log
+        with was[0] as old:
+            assert "complete" not in old.read()
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ import sys
 
 import debrief
 import loop_basics
+import loop_log
 import over_a_stop
 import pilot_steps
 from driver_config import MODELS
@@ -212,7 +213,7 @@ class RunState:
         it only under --verbose (the log must never flood a caller's
         context)."""
         if self._log_file is None:
-            self._log_file = open(self.log_path, "a", buffering=1)
+            self._log_file = loop_log.open_log(self.log_path)
         self._log_file.write(line + "\n")
         if self.verbose:
             print(line, flush=True)

@@ -31,6 +31,7 @@ from testkit_detached_run import RUNNING_STATE, exit_record, holding, run_record
 from testkit_driver import environment_id, patched, run_loop  # noqa: E402
 from testkit_locks import driver_record, live_process  # noqa: E402
 from testkit_loop import TAIL, ScriptedLoop, V, call, run_to_exit, wait  # noqa: E402
+from testkit_loop_log import THEIRS, replaced  # noqa: E402
 from testkit_slice import make_slice  # noqa: E402
 from testkit_step_lists import PILOT_URL, pilot, steps_of  # noqa: E402
 
@@ -748,6 +749,24 @@ def test_detach_returns_the_started_drivers_pid_and_leaves_it_running():
         written = log.read_text()
         assert written.startswith("earlier run\nafter the start\n")
         assert "stdout goes nowhere" not in written
+
+
+def test_a_detached_drivers_stderr_follows_a_log_that_is_replaced():
+    def body(started):
+        started()
+        print("before", file=sys.stderr)
+        replaced(log).close()
+        raise RuntimeError("a traceback after the log was replaced")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        log = Path(tmp) / "log.txt"
+        pid, code, text = detached_run.detach(body, log)
+        assert pid and (code, text) == (0, "")
+        deadline = time.monotonic() + 5
+        while not log.exists() or "RuntimeError" not in log.read_text():
+            assert time.monotonic() < deadline, log.read_text()
+            time.sleep(0.01)
+        assert log.read_text().startswith(THEIRS + "Traceback")
 
 
 def test_run_detach_prints_the_pid_and_the_wait_to_follow():
