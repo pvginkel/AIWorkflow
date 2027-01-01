@@ -346,7 +346,8 @@ class RunGreens:
                      ended: str | None | bool = False) -> None:
         """Record each gate command in `ran` — (argv, outcome, log) — that
         went green or ran nothing on `tree`, the tree of the repo at `root`
-        (in `work_root`, where it is elsewhere) when the run began, as
+        (in `work_root`, where it is elsewhere) when the run began, or, in
+        the full test run, which notes each as it ends, the command, as
         `run`'s (the history row's role and round, as the narration names
         it), for a later gate to take (`_earlier_green`), with the number of
         the run's last sweep as `sweep`: that sweep's own, or run since it

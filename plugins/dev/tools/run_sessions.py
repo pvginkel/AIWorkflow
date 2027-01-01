@@ -595,11 +595,11 @@ class RunSessions:
     def _halt_point(self, where: str) -> None:
         """A safe point: nothing is in flight here, so Pilot's halt file,
         if present, stops the run (`Halted`, caught in `_run`). Every
-        dispatch, every iteration of the phase loop, every push, every check
-        before one and every take of origin passes one, and so does each look
-        at a command that follows a build; the
-        devlock wait and the session-limit sleep look for the file as they
-        poll."""
+        dispatch, every iteration of the phase loop, every full test run and
+        each of its commands, every push, every check before one and every take
+        of origin passes one, and so does each look at a command that follows a
+        build; the devlock wait and the session-limit sleep look for the file as
+        they poll."""
         if halt_requested():
             raise Halted(where)
 

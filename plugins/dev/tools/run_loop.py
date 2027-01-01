@@ -185,6 +185,7 @@ from run_stops import RunStops  # noqa: E402
 from run_sweep import RunSweep  # noqa: E402
 from run_sweep_apps import RunSweepApps  # noqa: E402
 from run_sweep_command import RunSweepCommand  # noqa: E402
+from run_sweep_course import RunSweepCourse  # noqa: E402
 from run_sweep_fixer import RunSweepFixer  # noqa: E402
 from run_sweep_merge import RunSweepMerge  # noqa: E402
 from run_sweep_owed import RunSweepOwed  # noqa: E402
@@ -216,8 +217,8 @@ class RunLoop(RunState, RunRepos, RunOrigin, RunRulings, RunExtraApps, RunPlan, 
               RunLanded, RunWorktrees, RunMerge, RunRedGate, RunMeasurement, RunOnBase,
               RunGateFixer, RunRefactoring, RunSliceReview, RunReviewDiffs, RunFixPhases,
               RunReviewQuestion, RunAppendedPhases, RunReport, RunSweep, RunSweepApps,
-              RunLeftOut, RunSweepMerge, RunSweepOwed, RunSweepCommand, RunSweepRerun,
-              RunSweepRows, RunSweepFixer, RunDeliveryReds,
+              RunLeftOut, RunSweepMerge, RunSweepOwed, RunSweepCourse, RunSweepCommand,
+              RunSweepRerun, RunSweepRows, RunSweepFixer, RunDeliveryReds,
               RunDeliveryMeasurement, RunDelivery, RunPushOrigin, RunRebaseGate, RunAcceptance,
               RunCriteria, RunPushCheck, RunGithub, RunDocs, RunDocsLanding, RunDocDiffs,
               RunDiffSections, RunDocGate, RunWrapUp, RunWrapUpSession, RunWrapUpGate,

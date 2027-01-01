@@ -138,6 +138,8 @@ else: its methods are those of the classes it inherits, each in a module of its 
 - `run_left_out.py` — an app it left out, at the gates after it: whether it still is, and that nothing
   takes it for green
 - `run_sweep_owed.py` — whether it has to be made, or made again, where and why
+- `run_sweep_course.py` — that run under way: each command behind a look for Pilot's halt, and the run
+  that goes on after one
 - `run_sweep_command.py` — one command of it
 - `run_sweep_rerun.py` — a red suite run once more, and on the commit before the slice
 - `run_sweep_rows.py` — a row of it, as the rulings leave it and as a dispatch says it

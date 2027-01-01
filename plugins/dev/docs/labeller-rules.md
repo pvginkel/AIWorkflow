@@ -184,7 +184,7 @@ since its conversation is the orchestrator's.
 | phase | `<slice>\|run\|P<id>` | `…\|run\|P1` |
 | dispatch in a phase | `<phase>\|<role>\|<round>` | `…\|run\|P1\|code-writer\|1` |
 | dispatch in a stage | `<stage>\|<role>\|<round>` | `…\|plan\|plan-reviewer\|2`, `…\|run\|test-agent\|1` |
-| sweep | `<slice>\|run\|sweep\|<n>`, `n` the sweep's place among its stage's `sweep` rows. Its row's `round`, the number of its `sweeps/r<round>.json`, is higher where a sweep before it stopped the run: that one took a number and left no row | `…\|run\|sweep\|1` |
+| sweep | `<slice>\|run\|sweep\|<n>`, `n` the sweep's place among its stage's `sweep` rows. Its row's `round`, the number of its `sweeps/r<round>.json`, is higher where a stop cut a sweep before it short: that one took a number and left no row. After Pilot's halt a sweep goes on under its number, and has one row | `…\|run\|sweep\|1` |
 | a phase's gate | `<phase>\|gate\|<round>` | `…\|run\|P1\|gate\|2` |
 | a stage's gate | `<stage>\|<role>\|<round>`, the role being `wrap-up-gate` or `delivery-gate`, or in an older run `doc-gate`, `fixes-gate` or `fixes-doc-gate` | `…\|run\|delivery-gate\|1` |
 

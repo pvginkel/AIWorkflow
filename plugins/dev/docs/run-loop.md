@@ -318,7 +318,8 @@ which Pilot estimates a step's length, from the one map in `pilot_steps.py`:
 
 The round is the one the run counts: the phase's code-writer rounds, the full test runs, the slice
 reviews, the doc phase's runs, the rounds of Delivery, the acceptance rounds. A reattached round
-keeps its number and so its step, and so does a round of Delivery that a resume takes up again.
+keeps its number and so its step, and so does a round of Delivery that a resume takes up again, and
+a full test run that Pilot's halt stopped.
 
 **The list is known from the start.** Before the start is reported the whole known list goes in
 `pending`: each phase's `code` in the plan's order, then `sweep`, `review` and `wrap-up`, then
@@ -461,13 +462,15 @@ validate names).
 halt or the project's pause holds ([pilot.md](pilot.md) § The nudge and the halt). The run loop
 looks for it at its safe points, where nothing is in flight: each iteration of the phase loop; every
 dispatch, once the round's number is drawn and its in-flight record written, so the resume
-dispatches it fresh under that number, as after an interrupt there; every push and every check
-before one; every take of origin but a phase start's; every poll of the devlock wait and of the wait
-on a build; and every minute of the session-limit sleep, which then ends early and leaves the
-redispatch's check to stop the run. A running role's turn, a running gate and a push in flight
-finish first. So does the work of the devlock wait, a take of origin and the full test run on it
-([run-delivery.md](run-delivery.md) § Delivery, *Origin*): it runs between two polls, begins only
-once the poll before it has found no halt, and the poll after it looks again. Found, the run
+dispatches it fresh under that number, as after an interrupt there; every full test run and each of
+its commands, after which the resume goes on with the rest of them ([run-tail.md](run-tail.md)
+§ Full test run); every push and every check before one; every take of origin but a phase start's;
+every poll of the devlock wait and of the wait on a build; and every minute of the session-limit
+sleep, which then ends early and leaves the redispatch's check to stop the run. A running role's
+turn, a running gate, a running command of the full test run and a push in flight finish first. The
+work of the devlock wait, a take of origin and the full test run on it
+([run-delivery.md](run-delivery.md) § Delivery, *Origin*), runs between two polls and has its own
+safe points, as anywhere else. Found, the run
 releases the devlock, records the stop in `state.json`'s `halts` and exits **7** with `run_phase`
 where `--resume` re-enters — the interrupt's path, branches left as they stand — and nothing else:
 no bail, no `bailout.json`, nothing for the close-out report, since the run is not over. The stop

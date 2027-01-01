@@ -29,13 +29,14 @@ import kc_environment  # noqa: E402
 import preflight_kc  # noqa: E402
 import red_run  # noqa: E402
 import testkit_fixes_delivery  # noqa: E402
+from loop_errors import Halted  # noqa: E402
 from plan_phases import parse_plan  # noqa: E402
 from testkit_delivery import T1, GatingLoop, door, quiet  # noqa: E402
 from testkit_driver import patched, run_loop  # noqa: E402
 from testkit_fixes import FIXES_DONE, doing, fix_in  # noqa: E402
 from testkit_fixes_delivery import APP, PassLoop, fix  # noqa: E402
 from testkit_git import edit, local_commit, pushed, sh, with_origin  # noqa: E402
-from testkit_loop import ScriptedLoop  # noqa: E402
+from testkit_loop import ScriptedLoop, halt_file  # noqa: E402
 from testkit_slice import DOC_SELECTING_RC, component_argv, flat, make_slice  # noqa: E402
 
 CLIENT_TEST = "kc project test --project client"
@@ -261,6 +262,38 @@ def test_a_suite_that_changed_the_tree_it_ran_on_leaves_no_green():
         full_run(d)
         d.r._run_sweep_cmd = real
         assert full_run(d) == all_of("App", "client")
+
+
+def test_its_greens_are_kept_over_a_halt_while_that_repo_stands():
+    """Pilot's halt stops a full run between two of its commands. The run goes
+    on with the rest of them, and in the repo that holds its files a commit
+    made meanwhile has every one of them run again, and none of App's own."""
+    for moved in (False, True):
+        with listed() as d, halt_file(d.slice_dir.parent) as halt:
+            d.r.state["gate_greens"] = []
+            real = d.r._run_sweep_cmd
+
+            def halts(root, component, verb, *args, real=real, halt=halt,
+                      **kw):
+                if (component, verb) == ("client", "build"):
+                    halt.touch()
+                return real(root, component, verb, *args, **kw)
+            d.r._run_sweep_cmd = halts
+            with contextlib.suppress(Halted):
+                full_run(d)
+            assert d.r.swept == [*all_of("App", "app"),
+                                 *all_of("App", "client")[:2]]
+            green = d.r.state["gate_greens"][-1]
+            assert (green["component"], green["verb"], green["tree"]) == (
+                "client", "build", d.r._tree_now(d.client))
+            d.r._run_sweep_cmd = real
+            halt.unlink()
+            if moved:
+                local_commit(d.client, "src/screen.ts")
+            assert full_run(d) == [
+                *all_of("App", "client")[0 if moved else 2:],
+                *all_of("Deploy", "app")]
+            assert d.r.state["gate_sweep"]["run"] == 2 + moved
 
 
 def test_the_record_has_the_commit_its_suites_ran_on():

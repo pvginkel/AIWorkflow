@@ -274,12 +274,13 @@ not `appended` gets its section.
 
 - **Refactoring.** `refactor` is there: the first count is not taken again, the second only where `left` is
   null, and no finding is entered twice.
-- **Full test run.** One that a stop cut short has no record, and is made under the next number, with the
-  greens that stand. A test-fixer's round with no `as` goes on under its number; one that never had a
-  session starts from the base as it stands, so that a commit made there by hand is no part of what is taken
-  back; and one whose history row says that it was over is ruled on alone. A red it finds to be a phase's
-  goes on record at once, since the next run would not know what it measured. `red_question`: the answer's
-  further phase is appended, or the run goes on over the row a ruling accepts.
+- **Full test run.** One that Pilot's halt stopped is `sweep_halted`, and goes on with the rows it has. One
+  that any other stop cut short has no record, and is made under the next number, with the greens that stand
+  ([run-tail.md](run-tail.md) § Full test run). A test-fixer's round with no `as` goes on under its number;
+  one that never had a session starts from the base as it stands, so that a commit made there by hand is no
+  part of what is taken back; and one whose history row says that it was over is ruled on alone. A red it
+  finds to be a phase's goes on record at once, since the next run would not know what it measured.
+  `red_question`: the answer's further phase is appended, or the run goes on over the row a ruling accepts.
 - **Slice review.** An interrupted one goes back to its session, or its verdict is taken. `question`: the
   answer is carried out without reviewing again.
 - **Wrap-up**, with no `outcome` yet. `green`, it lands. Any other is undone, its branches deleted and what

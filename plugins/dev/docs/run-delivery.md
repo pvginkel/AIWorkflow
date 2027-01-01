@@ -168,7 +168,7 @@ repo. It runs `kc project setup` in each repo that took one, since origin's comm
 what the repo installs, and the full test run is made again there, of which apps in a repo with several
 [run-tail.md](run-tail.md) § Full test run says. It does so
 
-- before a full test run and before each push;
+- before a full test run, but for one that goes on after Pilot's halt, and before each push;
 - **while it waits for the lease**: once the first attempt has found it taken, and every five
   minutes after that. A red there ends the wait, since its fixer and its phase need no lease and the
   other slice's hold can last hours. A free lease is taken at once, and a flock has no queue, so

@@ -144,6 +144,13 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   that relaunch fails". The ground: 28 reports from 8 repositories in ten weeks, each stop cleared by
   the same relaunch, and the run standing still until a session made it. Pinning is out "since the
   agents always load the installed plugin", whatever version the loop runs from.
+- **A full test run stops at Pilot's halt, and the run picks up where it left off** (2027-01-01). The loop
+  "looks for Pilot's halt file before a full test run and between its commands, as it does before a
+  session", and "the greens of the commands that ran are kept, so the resume does not run them again", as
+  the Fieldnotes reconciler proposed it. The operator added: "It's required that the run can pick up where
+  it left off." So no origin is taken before that run goes on, which would cost what ran. The ground: a
+  pause of PilotApp's slice 089 fell just before such a run, of 20 minutes to 2.5 hours, which was then
+  interrupted by hand and left test databases behind.
 - **Cross-session messaging in headless sessions is kc's switch**, off by default
   (`crossSessionInbound: refuse` + deny `ListAgents` only; `SendMessage` kept for a session's own
   sub-agents). The plugin passes nothing — no agent-frontmatter `disallowedTools`, no kc

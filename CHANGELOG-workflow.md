@@ -4,6 +4,31 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2027-01-01 — Pilot's halt stops a full test run, and the resume goes on with it (v0.11.7, AIWF-443)
+
+The run loop looked for Pilot's halt file before a session and not before a full test run. On
+2026-12-25 PilotApp slice 089 was paused while a test-fixer worked, and the run went straight into the
+next one, 20 minutes to 2.5 hours long. It was interrupted by hand, which left test databases behind,
+and a stop in the middle lost every green of the repository it was in. The operator ruled the change on
+2027-01-01: "It's required that the run can pick up where it left off."
+
+- **The halt file is looked for before a full test run and before each of its commands.** That holds
+  wherever the run is made, in Delivery's wait for the devlock too. The command that runs finishes
+  first. The `halted:` line names the run and the command that it stopped before.
+- **The resume goes on with that run,** under its number and on its step in Pilot. What ran does not run
+  again. A red met before the halt is still the run's red, and the time is that of both parts.
+- **Origin is not taken before a halted run goes on.** It comes in before the push.
+- **Once a repository moved meanwhile it is a new run,** which takes the greens that still stand and runs
+  a red again.
+- **Each green is on record as its command ends,** so an interrupt, a kill or a timeout costs the
+  command that ran and no other green. The run after such a stop is a new one, as before.
+- **A command that changes the tree costs the others no green.** Each is held against the tree it began
+  on, where one such command had the whole repository's dropped.
+
+**What a project changes:** nothing.
+
+`run-tail.md` § Full test run has the rule, and `run_sweep_course.py` is the new module.
+
 ## 2027-01-01 — Both loops go on from a newer plugin by themselves (v0.11.6, AIWF-221)
 
 Every agent a loop starts loads the installed plugin. So a release stopped each running loop at its

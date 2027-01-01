@@ -112,9 +112,15 @@ def test_a_halt_before_a_session_banks_its_round_for_the_resume():
     dispatches it fresh, under the same number, with nothing counted twice."""
     with tempfile.TemporaryDirectory() as tmp, halt_file(tmp) as halt:
         slice_dir, repo = make_slice(tmp)
-        script = [("code-writer", {"outcome": "done", "summary": "built"},
-                   raises_the_halt(halt))]
+        script = [("code-writer", {"outcome": "done", "summary": "built"})]
         r = SpawningLoop(slice_dir, script, repo_root=repo)
+        swept = r._run_sweep_cmd
+
+        def halts(root, component, verb, *args):
+            if verb == "test":      # the last command before the review
+                halt.touch()
+            return swept(root, component, verb, *args)
+        r._run_sweep_cmd = halts
         with patched(kc_session, run_kc_session=r.run_kc_session), \
                 contextlib.redirect_stderr(io.StringIO()):
             assert run_to_exit(r) == 7

@@ -148,6 +148,20 @@ ran nothing is `nothing ran`, no red and no green. One whose tool the environmen
 `unrunnable`, the same. One that a ruling covers is shown as waived or accepted. A command past its
 hour stops the run (`timeout`).
 
+**Pilot's halt stops it before it begins and between two commands, and the resume goes on where it
+stood** (`run_sweep_course.py`). A command that runs finishes first, a red suite's second run with it.
+What ran does not run again: the run keeps its number, its step and its rows, a red's too, and its time
+is that of its parts. PilotApp slice 089 was paused just before such a run, which went on into it and
+had to be interrupted by hand.
+
+- **Origin is not taken before it goes on**, since that would leave nothing of what it has. It comes in
+  before the push, as what reaches origin during any run does.
+- **Once a repo of the run has moved, it is a new run**, under the next number. It takes the greens that
+  still stand, and a red runs again, since it may have been seen to.
+- **After any other stop it is a new run too**, an interrupt, a kill or a timeout. Each green is on record
+  as its command ends, so that run takes them. A red runs again, since whoever resumes may have put right
+  what it came from.
+
 **What the review and Acceptance get is the run as fact**, each repo named whose base moved since,
 and no agent runs a green suite again. Neither is handed a red to route: **a branch with a red that
 nobody has ruled on or placed is not pushed**. A known-red docs build "owed to the doc phase" was

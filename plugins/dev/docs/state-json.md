@@ -115,7 +115,10 @@ run's record.
 
 ## The full test run, and the reds
 
-- `sweep_runs`: the full test runs made, which numbers them.
+- `sweep_runs`: the full test runs begun, which numbers them.
+- `sweep_halted`: one that Pilot's halt stopped between two commands: its number, `run`; `heads`, per repo
+  the commit it stood at; `started_at`; `spent_s`, the time it ran; and `rows`, one for each command that
+  it ran, in the form below. The next full test run takes it off, and goes on with it where no repo moved.
 - `gate_sweep`: the one on record. It is null until the first, and again once a `blocked` test-fixer or a
   container's kill stopped the run on it, so that the resume makes it again. When else it is made again is
   [run-tail.md](run-tail.md) § Full test run.

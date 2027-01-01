@@ -235,7 +235,8 @@ def full_test_run(loop) -> bool:
     A run that stands is not made again, whatever merges after it
     (`RunLoop._full_run_owed`): the caller then passes straight through. Before
     a run is made, a moved origin is taken where the project has the driver
-    take it (`[devlock] take_origin`), so that what is run is what goes out."""
+    take it (`[devlock] take_origin`), so that what is run is what goes out; but
+    not before one that goes on after Pilot's halt (`_halted_results_stand`)."""
     loop.state["run_phase"] = "sweep"
     loop._save_state()
     if loop._full_run_owed() and answer(loop):
@@ -243,7 +244,7 @@ def full_test_run(loop) -> bool:
     while True:
         if loop._full_run_owed():
             over_a_stop.clear(loop)     # the suites read what is checked out
-            if loop._takes_origin():
+            if loop._takes_origin() and not loop._halted_results_stand():
                 loop._take_test_origin()
         sweep = loop._ensure_gate_sweep()
         reds = loop._sweep_reds(sweep)

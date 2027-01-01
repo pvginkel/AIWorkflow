@@ -320,7 +320,8 @@ review, not a cost. Then:
   **A green the driver ran is not run again on the same tree.** Every gate the driver runs, a
   phase's, the full test run and those after it, records each `kc project` command that went green
   or ran nothing with the content hash of the tree it ran on, in `state.json`'s `gate_greens`, and
-  only where the tree is unchanged after the run. A phase gate's test over a selection is not
+  only where the tree is unchanged after the run. The full test run does so as each command ends, by the
+  tree which that one began on. A phase gate's test over a selection is not
   recorded: it stands in the measurement's re-gate of that very gate, and nowhere else. Nor is one
   of a later gate's, which stands in a later run of that gate on the same tree. A later gate that
   finds a record of the same command on its tree takes it in place of running it, and a `test` also
