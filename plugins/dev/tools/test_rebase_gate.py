@@ -300,6 +300,17 @@ def films_world(**kw):
         yield w
 
 
+def with_a_suite(w):
+    """The app `e2e` from now on, whose one component runs from the repository's
+    root and names the files of every app's frontend as its own."""
+    w.lists[w.repo] = lambda cwd: {**apps_components(cwd),
+                                   "e2e:suite": Path(cwd)}
+    with open(w.repo / ".aiworkflowrc", "a") as rc:
+        rc.write('[[component_paths]]\ncomponent = "e2e:suite"\n'
+                 'paths = ["apps/*/frontend/**"]\n')
+    sh(w.repo, "commit", "-qam", "the suite's files")
+
+
 def sharing(w, on):
     """Whether kc marks the repository of `w` shared."""
     return patched(kc_environment,
@@ -330,6 +341,38 @@ def test_an_app_that_others_moved_the_slices_change_into_is_named():
                 assert (f"though a change of the slice's is in these by now:\n"
                         f"- {app} (" in said) is (app in holds), said
                 assert f"{app}, whole" not in said
+
+
+def test_so_is_one_whose_component_names_the_file_that_it_was_moved_to():
+    """A file that lies in an app of the slice's own, before and after the move.
+    Moved to a path there that the component doesn't name, it has no other
+    app."""
+    for to, holds in (("apps/core/frontend/api.py", {"e2e": ITS_OWN}),
+                      ("apps/core/backend/shared.py", {})):
+        with world(answer={**USES, "e2e": []}) as w:
+            with_a_suite(w)
+            sh(w.repo, "update-ref", ORIGIN, "HEAD")
+            edit(w.repo, API, "one\nthe slice's\n")
+            before = w.onto(lambda w=w, to=to: w.moves(API, to))
+            assert w.holds(before) == (holds, ""), to
+
+
+def test_so_is_one_that_another_repo_lists_over_files_of_the_rebased_one():
+    """Once a commit of the session's own is in the repository that holds them,
+    and not for what others changed there."""
+    for own in (True, False):
+        with world() as w:
+            client, at = server(w, printing(
+                {"root": [], "api": [], "client": []}))
+            if own:
+                edit(client, "a.txt", "a repair\n")
+            before = w.onto(lambda client=client: edit(
+                client, "theirs.txt", "theirs\n"), client)
+            _, _, [_, there] = rebase_gate.owed(client, before, (),
+                                                [(at, ())])
+            assert (there.holds, there.unsure) == ({
+                "client": "Client changed, which holds files of it"}
+                if own else {}, ""), own
 
 
 def test_so_is_one_that_others_listed_over_the_slices_change():
@@ -470,12 +513,7 @@ def test_a_repo_of_one_app_goes_by_its_diff_whatever_the_project_says():
 
 def test_a_component_that_names_its_files_is_gated_for_one_of_them():
     with world(answer=None) as w:
-        w.lists[w.repo] = lambda cwd: {**apps_components(cwd),
-                                       "e2e:suite": Path(cwd)}
-        with open(w.repo / ".aiworkflowrc", "a") as rc:
-            rc.write('[[component_paths]]\ncomponent = "e2e:suite"\n'
-                     'paths = ["apps/*/frontend/**"]\n')
-        sh(w.repo, "commit", "-qam", "the suite's files")
+        with_a_suite(w)
         before = w.rebased("apps/core/frontend/App.tsx")
         assert list(w.asks(before)["App"][1]) == ["core:frontend", "e2e:suite"]
         before = w.rebased("README.md")
