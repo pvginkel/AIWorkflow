@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The run loop's bail, what the wrap-up and the fixes pass are left out or
-stopped by, and Pilot's halt, which both loops raise.
+stopped by, and Pilot's halt and a newer plugin's release, which both loops
+raise.
 
 A leaf, so that whatever raises one of them raises the class the driver
 catches. No module imports run_loop.py: it runs as `__main__`, so an import
@@ -57,6 +58,21 @@ class Halted(BaseException):
     def __init__(self, where: str):
         super().__init__(where)
         self.where = where
+
+
+class NewerPlugin(BaseException):
+    """A newer plugin than this loop's is installed, met at the loop's start or
+    before a dispatch: the installed copy of its script, at the path `script`,
+    takes the process over (newer_plugin.py). Raised past every `except Exception`, as
+    `Halted` is. `ours` and `version` are the two versions, and `details` the
+    bail's that stands where the copy does not take over."""
+
+    def __init__(self, ours: str, version: str, script: str, details: str):
+        super().__init__(f"plugin {version} over {ours}")
+        self.ours = ours
+        self.version = version
+        self.script = script
+        self.details = details
 
 
 class WrapUpLeftOut(Exception):

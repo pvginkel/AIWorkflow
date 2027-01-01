@@ -108,5 +108,5 @@ claude plugin marketplace update aiworkflow
 claude plugin update dev@aiworkflow
 ```
 
-`claude plugin list` shows the installed version. New sessions pick it up; a running session
-keeps the old one until it restarts.
+`claude plugin list` shows the installed version. New sessions pick it up, and a loop that runs goes
+on from it at its next dispatch; a running session keeps the old one until it restarts.

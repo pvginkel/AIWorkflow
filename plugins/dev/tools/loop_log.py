@@ -8,7 +8,8 @@ of a loop that runs, and what the loop goes on writing to the one it had open is
 more. Each write looks first, and opens the log anew where the path has another file, or none.
 Where that fails, as in a folder that was moved, the line goes to the file that was open.
 
-The stderr of a detached driver is the log too, on descriptor 2 (`take_stderr`). Stdlib only.
+The stderr of a detached driver is the log too, on descriptor 2 (`take_stderr`), and stays so
+where a newer plugin's loop takes the process over (`keep_stderr`). Stdlib only.
 """
 
 import contextlib
@@ -64,3 +65,14 @@ def take_stderr(path: Path) -> None:
     """This process's stderr, descriptor 2 and `sys.stderr`, on the log at `path` from here on."""
     _open_onto(path, 2)
     sys.stderr = _lines(_AtPath(path, 2))
+
+
+def keep_stderr(path: Path) -> None:
+    """`take_stderr` where descriptor 2 is the log at `path` already, and nothing where it is
+    not."""
+    try:
+        is_the_log = os.path.samestat(os.fstat(2), os.stat(path))
+    except OSError:
+        return
+    if is_the_log:
+        take_stderr(path)

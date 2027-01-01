@@ -1,5 +1,6 @@
 """Tests for plugin_install — the installed plugin and its data folder, the skill files a
-plan names, and the guard that stops a loop whose version is not the installed one's.
+plan names, and the guard over a loop whose version is not the installed one's. How a loop goes
+on from a newer one is in test_newer_plugin.py.
 
 The guard's tests run the driver, with its sessions scripted. Stdlib only; runs standalone and
 under pytest.
@@ -19,6 +20,7 @@ import plugin_install  # noqa: E402
 import run_records  # noqa: E402
 from testkit_driver import REAL_PLUGIN_DATA_DIR, environ, patched  # noqa: E402
 from testkit_loop import TAIL, ScriptedLoop, SpawningLoop, V, run_to_exit  # noqa: E402
+from testkit_newer_plugin import NEWER, releases  # noqa: E402
 from testkit_plugin_install import OURS, skill_md, skills_installed  # noqa: E402
 from testkit_slice import load_state, make_slice  # noqa: E402
 
@@ -39,13 +41,6 @@ def write_installed(tmp, version, key="dev@aiworkflow", entries=None):
     path = Path(tmp) / "installed_plugins.json"
     path.write_text(json.dumps({"version": 2, "plugins": plugins}))
     return path, install
-
-
-def installs(path, version):
-    """A script step's effect: the marketplace updated the plugin mid-run."""
-    def effect(loop):
-        write_installed(path.parent, version)
-    return effect
 
 
 def test_installed_plugin_picks_the_entry_by_cache_layout_or_sole_key():
@@ -102,10 +97,11 @@ def test_installed_plugin_prefers_the_user_install_and_reads_no_junk():
             assert plugin_install.installed_plugin(repo) is None
 
 
-def test_a_plugin_version_mismatch_bails_at_startup_and_resumes_on_relaunch():
+def test_an_older_installed_plugin_bails_at_startup_and_resumes_on_relaunch():
     """The loop runs the plugin it was launched from; its agents load the
-    installed one. A difference is an error before anything is dispatched,
-    naming the installed loop to relaunch — which resumes as usual."""
+    installed one. One that is older, a release taken back, is no plugin to go
+    on from: an error before anything is dispatched, naming the installed loop
+    to relaunch — which resumes as usual."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
         path, install = write_installed(tmp, "0.0.1")
@@ -148,18 +144,18 @@ def test_a_plugin_dir_run_passes_the_version_guard_and_says_so_once():
     stale copy: no bail, and one line in the log naming both versions."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir, repo = make_slice(tmp)
-        path, _ = write_installed(tmp, "0.0.1")
         r = ScriptedLoop(slice_dir, [V["exec_done"], V["review_signoff"],
                                      *TAIL], repo_root=repo)
-        with patched(plugin_install, INSTALLED_PLUGINS=path,
-                     PLUGINS_HOME=Path(tmp) / "plugins-home"):
+        with releases(tmp) as new, \
+                patched(plugin_install, PLUGINS_HOME=Path(tmp) / "plugins-home"):
+            new.install()
             assert run_to_exit(r) == 0
-        assert not r.script
+        assert not r.script and new.took_over == []
         said = [line for line in (slice_dir / "log.txt").read_text().splitlines()
                 if "[plugin]" in line]
         assert len(said) == 1, said
         assert f"runs plugin {OURS} from a checkout" in said[0]
-        assert "load the installed 0.0.1" in said[0]
+        assert f"load the installed {NEWER}" in said[0]
 
 
 def test_a_matching_or_unknown_installed_plugin_proceeds():
@@ -178,37 +174,47 @@ def test_a_matching_or_unknown_installed_plugin_proceeds():
             assert not r.script
 
 
-def test_an_install_mid_run_bails_before_the_next_dispatch():
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        path, _ = write_installed(tmp, OURS)
-        script = [(*V["exec_done"], installs(path, "9.9.9")),
-                  V["review_signoff"], *TAIL]
-        r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(kc_session, run_kc_session=r.run_kc_session), \
-                patched(plugin_install, INSTALLED_PLUGINS=path):
-            assert run_to_exit(r) == 3
-        assert [s[0] for s in r.sessions] == ["code-writer"], \
-            "the reviewer is never dispatched"
-        bail = json.loads((slice_dir / "bailout.json").read_text())
-        assert bail["reason"] == "plugin_version"
-        assert "installed plugin is 9.9.9" in bail["details"]
+def test_an_install_mid_run_that_cannot_be_gone_on_from_bails_before_the_next_dispatch():
+    """Where its copy is not there, or says that it is another version. A loop
+    that went on from that one would be behind again there, and go on to the
+    same copy for good."""
+    for install, why in (({"there": False}, "{script} is not there"),
+                         ({"says": OURS}, f"the copy there says it is {OURS}"),
+                         ({"version": "main"}, f"main is not a later version than {OURS}")):
+        with tempfile.TemporaryDirectory() as tmp, releases(tmp) as new:
+            slice_dir, repo = make_slice(tmp)
+            r = SpawningLoop(slice_dir, [
+                (*V["exec_done"], lambda loop, new=new, install=install: new.install(**install)),
+                V["review_signoff"], *TAIL], repo_root=repo)
+            with patched(kc_session, run_kc_session=r.run_kc_session):
+                assert run_to_exit(r) == 3
+            assert new.took_over == []
+            assert [s[0] for s in r.sessions] == ["code-writer"], \
+                "the reviewer is never dispatched"
+            bail = json.loads((slice_dir / "bailout.json").read_text())
+            assert bail["reason"] == "plugin_version"
+            assert ("does not go on from that one by itself: "
+                    + why.format(script=new.script())) in bail["details"]
 
 
-def test_an_install_mid_run_bails_before_a_nudge():
-    """A nudge resumes a session under the installed plugin just the same."""
-    with tempfile.TemporaryDirectory() as tmp:
-        slice_dir, repo = make_slice(tmp)
-        path, _ = write_installed(tmp, OURS)
-        script = [("code-writer", "forgot the verdict",
-                   installs(path, "9.9.9"))]
-        r = SpawningLoop(slice_dir, script, repo_root=repo)
-        with patched(kc_session, run_kc_session=r.run_kc_session), \
-                patched(plugin_install, INSTALLED_PLUGINS=path):
-            assert run_to_exit(r) == 3
-        assert len(r.sessions) == 1, "the verdict nudge is never sent"
-        bail = json.loads((slice_dir / "bailout.json").read_text())
-        assert bail["reason"] == "plugin_version"
+def test_a_version_is_later_by_its_numbers():
+    for ours, version, later in (
+            ("0.11.9", "0.11.10", True), ("0.11.10", "0.11.9", False), ("0.11.9", "1.0", True),
+            ("0.11.9", "0.11.9.1", True), ("0.11.9", "0.11.10-rc1", False)):
+        why = plugin_install._why_not_from(ours, version, "/nowhere/tools/run_loop.py")
+        assert ("is not there" in why) is later, (ours, version)
+
+
+def test_the_newest_copy_of_a_loops_script_is_the_installed_one_where_it_is_newer():
+    script = plugin_install.TOOLS_DIR / "run_loop.py"
+    with tempfile.TemporaryDirectory() as tmp, releases(tmp) as new:
+        assert plugin_install.newest_copy(script) == script
+        new.install("0.0.1")
+        assert plugin_install.newest_copy(script) == script
+        new.install()
+        assert plugin_install.newest_copy(script) == new.script()
+        with patched(plugin_install, PLUGINS_HOME=Path(tmp) / "plugins-home"):
+            assert plugin_install.newest_copy(script) == script, "a checkout stays one"
 
 
 def test_resolve_skills_takes_the_backticked_names_of_installed_plugins():

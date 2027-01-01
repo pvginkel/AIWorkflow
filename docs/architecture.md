@@ -273,8 +273,8 @@ else: its methods are those of the classes it inherits, each in a module of its 
 
 ### What both loops stand on
 
-- `loop_errors.py` — the run loop's bail and what it leaves a step out by, and Pilot's halt, which
-  both loops raise
+- `loop_errors.py` — the run loop's bail and what it leaves a step out by, and Pilot's halt and a
+  newer plugin met, which both loops raise
 - `loop_basics.py` — the clock, a file read or written whole, a line clipped
 - `loop_git.py` — git where `RunLoop.git` does not fit
 - `loop_halts.py` — Pilot's halt file and the account's usage limits
@@ -286,6 +286,7 @@ else: its methods are those of the classes it inherits, each in a module of its 
 - `app_changes.py` — which apps a change touches, by their own files and by the libraries that the
   project says they use
 - `plugin_install.py` — the plugin that runs and the one installed, held together
+- `newer_plugin.py` — a loop that goes on from a newer installed plugin by itself
 - `run_records.py` — a slice's run records in the plugin's data folder
 - `spec_repo_push.py` — the push of the spec repo, and who may make it
 - `detached_run.py` — the detached start, `wait`, `stop` and `status`

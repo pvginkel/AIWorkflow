@@ -131,8 +131,11 @@ stands, with no `--for` and no shorter `timeout`, however often a reminder comes
 | **7**, halted | keep what is not out (pilot.md § Commits that are not out); end the turn, its last message the `halted:` line and the file kept |
 | **130**, interrupted | someone stopped the driver: keep what is not out, as at 7; end the turn saying where, and the file kept; a nudge resumes it |
 
-A `plugin_version` bail is relaunched from the installed `tools/` path `bailout.json` names, not
-from `${CLAUDE_PLUGIN_ROOT}`: this session's copy is the stale one.
+The driver goes on from a newer installed plugin by itself, and the `next:` line then names that
+one's `tools/`. A `plugin_version` bail says why it could not: relaunch from the installed `tools/`
+path `bailout.json` names, not from `${CLAUDE_PLUGIN_ROOT}`, since this session's copy is the stale
+one. One that comes back at once is [an error](#an-error), its cause in the bail's details or at the
+end of `log.txt`.
 
 ## The actions owed before the run
 

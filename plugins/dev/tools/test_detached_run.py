@@ -32,6 +32,7 @@ from testkit_driver import environment_id, patched, run_loop  # noqa: E402
 from testkit_locks import driver_record, live_process  # noqa: E402
 from testkit_loop import TAIL, ScriptedLoop, V, call, run_to_exit, wait  # noqa: E402
 from testkit_loop_log import THEIRS, replaced  # noqa: E402
+from testkit_newer_plugin import releases  # noqa: E402
 from testkit_slice import make_slice  # noqa: E402
 from testkit_step_lists import PILOT_URL, pilot, steps_of  # noqa: E402
 
@@ -287,6 +288,27 @@ def test_wait_answers_6_for_a_driver_gone_without_an_exit_record():
             "gone: the driver left no exit record",
             f"next: python3 {run_loop.SCRIPT} run "
             f"{os.path.abspath(slice_dir)} --resume --detach"]
+
+
+def test_wait_names_a_newer_plugins_commands():
+    """The loop goes on from that one by itself, and the session's next call
+    with it, so that no older `wait` reads what a newer loop writes."""
+    with tempfile.TemporaryDirectory() as tmp, releases(tmp) as new:
+        new.install()
+        slice_dir = run_record(tmp, state=RUNNING_STATE)
+        where = os.path.abspath(slice_dir)
+        with holding(slice_dir):
+            assert wait(slice_dir)[1].splitlines()[1] == (
+                f"next: python3 {new.script()} wait {where}")
+            _, _, err = call(run_loop.cmd_wait, slice_dir=str(slice_dir), for_seconds=1)
+            assert f"next: python3 {new.script()} wait {where}" in err
+        assert wait(slice_dir)[1].splitlines()[1] == (
+            f"next: python3 {new.script()} run {where} --resume --detach")
+        (slice_dir / "bailout.json").write_text('{"reason": "blocked"}')
+        (slice_dir / "state.json").write_text(json.dumps(
+            {"run_phase": "done", "exit": {"code": 3, "pass": "fixes"}}))
+        assert wait(slice_dir)[1].splitlines()[-1] == (
+            f"next: python3 {new.script()} fixes {where} --detach")
 
 
 def test_wait_returns_when_the_driver_lets_the_lock_go():

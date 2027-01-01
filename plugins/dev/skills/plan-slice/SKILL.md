@@ -118,8 +118,11 @@ stands, with no `--for` and no shorter `timeout`, however often a reminder comes
 | **7**, halted | end the turn, its last message the `halted:` line |
 | **130**, interrupted | someone stopped the loop: end the turn saying where; a nudge resumes it |
 
-A `plugin_version` bail is rerun from the installed `tools/` path `plan_bailout.json` names, not
-from `${CLAUDE_PLUGIN_ROOT}`: this session's copy is the stale one.
+The loop goes on from a newer installed plugin by itself, and the `next:` line then names that
+one's `tools/`. A `plugin_version` bail says why it could not: rerun from the installed `tools/` path
+`plan_bailout.json` names, not from `${CLAUDE_PLUGIN_ROOT}`, since this session's copy is the stale
+one. One that comes back at once is [an error](#an-error), its cause in the bail's details or at the
+end of `plan_log.txt`.
 
 ## An error
 

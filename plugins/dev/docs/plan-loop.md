@@ -56,9 +56,9 @@ the run loop checks them at start ([run-loop.md](run-loop.md) § Protocol invari
 `secrets:` that is not set or a file of `secretFiles:` that is not there: checked at GO alone, since
 the run's environment is made from the branch that declares it, by name and never by value, and
 held whatever the plan targets unless the rulings waive the host's gates whole,
-`plugin_version` — the installed plugin is not the loop's own version, checked with
-`verification.json`'s keys at startup, before every dispatch and, for the keys, before exit 0;
-[run-loop.md](run-loop.md) § Protocol invariants) · **7** halted: Pilot's halt file was there
+`plugin_version` — the installed plugin is not the loop's own version, and the loop could not go on
+from it by itself, checked with `verification.json`'s keys at startup, before every dispatch and,
+for the keys, before exit 0; [run-loop.md](run-loop.md) § Protocol invariants) · **7** halted: Pilot's halt file was there
 before a pass — the pass in flight finished, `plan_state.json` is current, and the rerun once the
 file is gone takes the next pass under the round it would have had; there at the start, nothing
 ran ([run-loop.md](run-loop.md) § Protocol invariants). Or the account's usage limit ended a pass's
@@ -67,13 +67,14 @@ its round back, and the rerun once the limit has reset runs it again under that 
 ([agent-dispatch.md](agent-dispatch.md) § Account usage limits are not an agent outcome) · **2** refused before it reads or writes
 anything: another plan loop holds the slice's `plan.lock`, or its run loop holds `run.lock`; the
 slice has no `slice.md` or no `plan.md`; an agent definition is missing; or the slice folder has
-uncommitted changes, other than those a pass left there when a usage limit ended it ·
+uncommitted changes, other than those on the last exit's record as `left` ·
 **130** interrupted: `plan_loop.py stop <slice-dir>` sends the loop SIGINT, as Ctrl-C, and waits
 for `plan.lock` to go free, as the run loop's `stop` does ([runner-state.md](runner-state.md)).
 Every exit past the refusals is on disk as `plan_state.json`'s `exit`: its code, and for an exit
 4 its `reason` and `document`, for a bail its `reason`, for a halt `halted`, where it stopped and at a
-usage limit its reset and notice, with `left`, the files of the slice folder its pass left
-uncommitted, where it left any. Every save of
+usage limit its reset and notice. After a usage limit, and where a newer plugin's loop goes on, the
+pass gives its round back, and `left` has the files of the slice folder that stand uncommitted, where
+there are any. Every save of
 `plan_state.json` is kept whole in the slice's run records too ([runner-state.md](runner-state.md)
 § The run records), and each `history` row records what the run loop's does: `started_at`,
 `plugin_version`, `model` and `effort`, and a writer pass's `kind`, `first`, `review-fix` or

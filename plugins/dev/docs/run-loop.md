@@ -511,20 +511,36 @@ the push is skipped, and the run counts as one that cannot push: its `error` say
 or not granted, not what git answered. The stage's push at its end stays the backstop for the
 session's own commits.
 
-**The loop runs only under the plugin version its agents load.** A loop keeps the version it was
-launched from, while every session it spawns loads the installed plugin
-(`~/.claude/plugins/installed_plugins.json`); a 0.9.43 plan loop drove a 0.9.47 plan-writer,
-whose `owed_after` it ignored without a word. So both loops compare their own manifest's version
-with the installed one at startup and before every dispatch, and bail
-`plugin_version` (exit 3) on a difference, naming the installed copy's `tools/` path to relaunch
-from — the run loop with `--resume`, the plan loop by a plain rerun. A missing file or entry
-passes: the check never holds a loop up on its own bookkeeping. So does a loop that runs from
-outside `~/.claude/plugins/`, a checkout such as a branch a session was given with
-`--plugin-dir`: a `kc session` takes no plugin directory, so its agents load the installed plugin
-whatever the loop runs, and the difference is that run's premise. The log says so once, naming
-both versions. The same
-points reject a `verification.json` item key outside [plan-template.md](plan-template.md)'s schema as
-`protocol_failure` — the second guard, for a newer agent's field the driver would otherwise drop.
+**The loop runs only under the plugin version its agents load.** Every session it spawns loads the
+installed plugin (`~/.claude/plugins/installed_plugins.json`), whatever version the loop was
+launched from; a 0.9.43 plan loop drove a 0.9.47 plan-writer, whose `owed_after` it ignored without
+a word. So both loops compare their own manifest's version with the installed one at startup and
+before every dispatch:
+
+- **From a newer one the loop goes on by itself** (`tools/newer_plugin.py`). It stops as at a halt,
+  its log names both versions, and the installed copy of its script takes the same process over:
+  `run --resume`, the plan loop's `run` or the fixes pass's own command, with the options of the
+  launch. The round it was about to begin is the newer loop's, under the same number. A detached
+  loop keeps its pid, so `wait` and `stop` find it as before, and the commands that `wait` names are
+  the newer copy's. It goes on to a later version alone, whose copy is there and says that it is
+  that version, so no loop goes round.
+- **Where it cannot, it bails** `plugin_version` (exit 3), naming the installed copy's `tools/` path
+  to relaunch from, the run loop with `--resume` and the plan loop by a plain rerun. That bail is on
+  record before the process is handed over, and the newer loop clears it as it takes the run over.
+  So one that ends before that leaves it standing, with what it said at the end of a detached loop's
+  log. What a newer loop refuses after that is its own stop
+  ([runner-state.md](runner-state.md) § A tail that an older plugin began).
+- **A round in flight is not left for it.** Where a session ended without its verdict or its commit
+  and the loop is to go back to it, a newer plugin is a bail too.
+- **A missing file or entry passes**: the check never holds a loop up on its own bookkeeping.
+- **A loop that runs from a checkout stays what it is**: one from outside `~/.claude/plugins/`, such
+  as a branch a session was given with `--plugin-dir`. A `kc session` takes no plugin directory, so
+  its agents load the installed plugin whatever the loop runs, and the difference is that run's
+  premise. The log says so once, naming both versions.
+
+The same points reject a `verification.json` item key outside
+[plan-template.md](plan-template.md)'s schema as `protocol_failure` — the second guard, for a newer
+agent's field the driver would otherwise drop.
 
 **The loop does not start over an open pre-run action.** At startup, fresh or `--resume`, before
 any dispatch, the run loop reads the slice's close-out store for the actions whose headline

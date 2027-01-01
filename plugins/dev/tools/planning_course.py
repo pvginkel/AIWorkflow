@@ -27,11 +27,12 @@ import sys
 import loop_basics
 import loop_halts
 import loop_locks
+import newer_plugin
 import pilot_steps
 from close_out_store import ReportError, init_report, store_path
 from detached_run import _exit_status
 from loop_basics import _read_json
-from loop_errors import Halted
+from loop_errors import Halted, NewerPlugin
 from loop_halts import EXIT_HALTED
 from loop_locks import holder_note
 from planning_basics import Bailout
@@ -49,22 +50,23 @@ class PlanningCourse:
     """`PlanLoop`'s passes in their order, and its end."""
 
     def _leave_the_pass(self, phase: str, rounds: dict) -> None:
-        """A pass whose session a usage limit ended, left for the rerun: the
-        round it drew given back from `rounds`, as they stood before it,
-        unless the pass was over and `phase` moved on; and what it left
-        uncommitted in the slice folder on the exit's record as `left`, which
-        the rerun's refusal over a dirty folder passes."""
+        """A pass whose session a usage limit ended, or one that a newer
+        plugin's loop is to begin, left for the rerun: the round it drew given
+        back from `rounds`, as they stood before it, unless the pass was over
+        and `phase` moved on; and what stands uncommitted in the slice folder
+        on the exit's record as `left`, which the rerun's refusal over a dirty
+        folder passes."""
         if self.state["phase"] == phase:
             self.state.update(rounds)
         try:
             left = self._slice_dirty_paths()
         except Bailout as e:   # git's; the halt stands without it
-            self.log("warning: what the pass left uncommitted is not known: "
+            self.log("warning: what stands uncommitted is not known: "
                      f"{' '.join(e.details.split())[:300]}")
             return
         if left:
             self._exit_facts["left"] = left
-            self.log("left uncommitted by the pass, for the rerun's: "
+            self.log("left uncommitted, for the rerun's pass: "
                      + ", ".join(left))
 
     def _bail(self, bail: Bailout) -> None:
@@ -143,6 +145,11 @@ class PlanningCourse:
                   "stage seeds it (requirements/rulings) before the loop "
                   "runs.", file=sys.stderr)
             sys.exit(2)
+        with newer_plugin.goes_on(self, "run"):
+            self._run_held()
+
+    def _run_held(self) -> None:
+        """The loop under plan.lock, and its exit on record."""
         self._take_plan_lock()
         # Let go at every exit — sys.exit's included, which passes through —
         # and the exit recorded before the lock goes, so a `wait` that sees
@@ -200,6 +207,7 @@ class PlanningCourse:
             self.state["phase"] = "fixing"
             self._save_state()
 
+        phase, rounds = self.state["phase"], {}     # no pass has drawn one yet
         try:
             self._assert_current()
             self._ensure_report()
@@ -248,6 +256,12 @@ class PlanningCourse:
                      "continue")
             print("Interrupted — rerun to continue.", file=sys.stderr)
             sys.exit(130)
+        except NewerPlugin as newer:
+            self._exit_facts = {"reason": "plugin_version"}
+            self._leave_the_pass(phase, rounds)
+            newer_plugin.leave_bail(self, newer,
+                                    self.slice_dir / "plan_bailout.json")
+            raise
         except Halted as halt:
             self._exit_facts = {
                 "halted": loop_halts.halted_said(loop_halts.halt_facts(halt))}

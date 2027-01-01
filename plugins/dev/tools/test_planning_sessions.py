@@ -22,6 +22,7 @@ import planning_repo  # noqa: E402
 import plugin_install  # noqa: E402
 import role_verdicts  # noqa: E402
 from testkit_driver import REAL_KC_SESSION  # noqa: E402
+from testkit_newer_plugin import NEWER, releases  # noqa: E402
 from testkit_plan_loop import (  # noqa: E402
     NO_ANSWER,
     R_GO,
@@ -187,7 +188,7 @@ def test_each_passs_session_is_on_its_step_and_in_flight_from_its_start():
 
 # -- the installed-plugin and verification-key guards -----------------------
 
-def test_a_plugin_version_mismatch_bails_before_the_first_dispatch():
+def test_an_older_installed_plugin_bails_before_the_first_dispatch():
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
         with installed(tmp, "0.0.1") as inst:
@@ -215,9 +216,11 @@ def test_a_plugin_dir_run_passes_the_version_guard_and_says_so_once():
         saved = plugin_install.PLUGINS_HOME
         plugin_install.PLUGINS_HOME = Path(tmp) / "plugins-home"
         try:
-            with installed(tmp, "0.0.1"):
+            with releases(tmp) as new:
+                new.install()
                 loop = ScriptedLoop(slice_dir, [W_DONE, R_GO])
                 assert run_to_exit(loop) == 0
+                assert new.took_over == []
         finally:
             plugin_install.PLUGINS_HOME = saved
         said = [line for line in
@@ -225,7 +228,7 @@ def test_a_plugin_dir_run_passes_the_version_guard_and_says_so_once():
                 if "[plugin]" in line]
         assert len(said) == 1, said
         assert f"runs plugin {OURS} from a checkout" in said[0]
-        assert "load the installed 0.0.1" in said[0]
+        assert f"load the installed {NEWER}" in said[0]
 
 
 def test_the_relaunch_after_a_plugin_version_bail_needs_no_hand_cleanup():
@@ -266,7 +269,7 @@ def test_a_matching_or_unknown_installed_plugin_proceeds():
 
 def install_mid_writer(writes_verdict):
     """Run the real _spawn with a writer session that updates the installed
-    plugin; return (sessions run, the bail)."""
+    plugin to one whose copy is not there; return (sessions run, the bail)."""
     with tempfile.TemporaryDirectory() as tmp:
         slice_dir = make_slice(tmp)
         sessions = []
@@ -303,14 +306,17 @@ def install_mid_writer(writes_verdict):
 
 
 def test_an_install_mid_run_bails_before_the_next_dispatch_or_nudge():
-    """The real _spawn: the writer's pass updates the installed plugin, so
-    the reviewer's dispatch — or, when the writer left no verdict, the
-    verdict nudge — never goes out."""
-    for writes_verdict in (True, False):
+    """The real _spawn: the writer's pass updates the installed plugin to one
+    that the loop cannot go on from, so the reviewer's dispatch never goes
+    out — nor, when the writer left no verdict, the verdict nudge, whose
+    round is in flight."""
+    for writes_verdict, why in ((True, "plan_loop.py is not there"),
+                                (False, "a round is in flight")):
         sessions, bail = install_mid_writer(writes_verdict)
         assert sessions == [("plan-writer", None)], writes_verdict
         assert bail["reason"] == "plugin_version"
         assert "installed plugin is 9.9.9" in bail["details"]
+        assert why in bail["details"]
 
 
 def writes_items(*items):

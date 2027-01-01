@@ -31,18 +31,20 @@ from role_verdicts import _protocol_failure_detail, assert_verification_keys
 class PlanningSessions:
     """`PlanLoop`'s sessions."""
 
-    def _assert_current(self, plugin: bool = True) -> None:
+    def _assert_current(self, plugin: bool = True,
+                        in_flight: bool = False) -> None:
         """The run loop's guards, in this loop's bail vocabulary: the
         installed plugin — the one the agent about to run loads — is this
         loop's, and verification.json holds no key this loop would ignore.
         Before the run, before every dispatch, and (keys only) before the
-        exit-0 seed reads the file."""
+        exit-0 seed reads the file. A newer plugin is gone on from
+        (newer_plugin.py), but for a nudge, whose pass is `in_flight`."""
         try:
             if plugin:
                 said = assert_plugin_current(
                     "plan_loop.py",
                     " (a plan loop rerun resumes from plan_state.json on its "
-                    "own)")
+                    "own)", in_flight)
                 if said and not self._checkout_logged:
                     self._checkout_logged = True
                     self.log(f"[plugin] {said}")
@@ -58,7 +60,7 @@ class PlanningSessions:
         self.log(f"{label} nudging the session (resume)")
         with spec_repo_push.pushing_after(self._push_spec):
             try:
-                self._assert_current()
+                self._assert_current(in_flight=True)
                 _, result = kc_session.run_kc_session(
                     prompt=prompt, cwd=str(self.repo_root),
                     timeout=NUDGE_TIMEOUT, resume_session=session_id,

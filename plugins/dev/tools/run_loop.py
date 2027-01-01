@@ -124,7 +124,7 @@ from plan_phases import (  # noqa: E402
     slice_tree_problem,
 )
 from plan_rulings import parse_push_holds, parse_rulings  # noqa: E402
-from plugin_install import TOOLS_DIR, plugin_version  # noqa: E402
+from plugin_install import TOOLS_DIR, newest_copy, plugin_version  # noqa: E402
 from run_acceptance import RunAcceptance  # noqa: E402
 from run_appended_phases import RunAppendedPhases  # noqa: E402
 from run_branch import RunBranch  # noqa: E402
@@ -442,8 +442,8 @@ def _wait_ended(record: dict, slice_dir: Path) -> list[str]:
         lines += fixes_lines(state.get("fixes"))
     elif code in (3, 4) and bail_path.is_file():
         lines = [*_ended_lines(code, slice_dir),
-                 f"next: python3 {SCRIPT} fixes {os.path.abspath(slice_dir)} "
-                 "--detach"]
+                 f"next: python3 {newest_copy(SCRIPT)} fixes "
+                 f"{os.path.abspath(slice_dir)} --detach"]
     return lines
 
 

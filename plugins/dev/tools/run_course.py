@@ -22,6 +22,7 @@ import fixes_delivery
 import kc_environment
 import loop_basics
 import loop_halts
+import newer_plugin
 import over_a_stop
 import owed
 import push_ask
@@ -34,7 +35,7 @@ from detached_run import _exit_status
 from driver_config import PAST_REVIEW
 from kc_session import _orchestrator_record
 from loop_basics import _read_json
-from loop_errors import Bailout, Halted
+from loop_errors import Bailout, Halted, NewerPlugin
 from loop_halts import EXIT_HALTED, halt_requested
 from loop_locks import note_fields
 from plugin_install import plugin_version
@@ -45,7 +46,13 @@ class RunCourse:
 
     def run(self) -> None:
         """The slice's run record takes one driver at a time; everything the
-        run does happens inside that hold."""
+        run does happens inside that hold, which a newer plugin's driver takes
+        after this one (newer_plugin.py)."""
+        with newer_plugin.goes_on(self, "run", "--resume"):
+            self._run_held()
+
+    def _run_held(self) -> None:
+        """The run under run.lock, and its exit on record."""
         holder = self._slice_lock.acquire()
         if holder is not None:
             print(f"Error: {self._slice_lock.lock_path} is held — another "
@@ -127,6 +134,11 @@ class RunCourse:
             # `run_phase` left where the resume re-enters.
             self.devlock.release(self.log)
             self._halt(halt)
+        except NewerPlugin as newer:
+            self.devlock.release(self.log)
+            self._stand_as_left()
+            self._leave_to(newer)
+            raise
 
         self._end_run()
 

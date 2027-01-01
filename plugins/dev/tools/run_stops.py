@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """How a run stops: a bail, an error or a question to the operator, with its
-bailout.json, its document and its row in state.json; and a halt, which is neither. And the
-question that a killed or interrupted driver never put, which the next start puts first. The
-event that each bail becomes in the close-out report is run_report.py's.
+bailout.json, its document and its row in state.json; a halt, which is neither; and how it is
+left to a newer plugin's driver, which goes on with it at once. And the question that a killed
+or interrupted driver never put, which the next start puts first. The event that each bail
+becomes in the close-out report is run_report.py's.
 
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
@@ -13,10 +14,11 @@ import sys
 from datetime import datetime
 
 import loop_basics
+import newer_plugin
 import run_questions
 from driver_config import BAIL_DETAILS_CAP
 from loop_basics import _clip, _read_json
-from loop_errors import Bailout, Halted
+from loop_errors import Bailout, Halted, NewerPlugin
 from loop_halts import EXIT_HALTED, halt_cause, halt_facts
 from step_lists import BAIL_TRACKS, resume_why
 
@@ -89,6 +91,16 @@ class RunStops:
         print(f"{kind} ({bail.reason}) — see "
               f"{self.slice_dir / 'bailout.json'}", file=sys.stderr)
         sys.exit(4 if bail.question else 3)
+
+    def _leave_to(self, newer: NewerPlugin) -> None:
+        """The run, or its fixes pass, for the newer plugin's driver to take
+        up (newer_plugin.py). Not a stop: no row in `bailouts`, no close-out
+        render, no branch restored, and `run_phase` left where a resume
+        re-enters, as at a halt."""
+        newer_plugin.leave_bail(self, newer, self.slice_dir / "bailout.json",
+                                phase=None, question=False, document=None,
+                                attach=[])
+        self._save_state()
 
     def _stand_as_left(self) -> None:
         """The run's rows beside its repos as it ends or stops

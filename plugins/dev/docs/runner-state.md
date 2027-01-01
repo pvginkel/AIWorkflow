@@ -178,7 +178,7 @@ the stop is on and what puts it right.
 | `unverified` | – | after the one nudge a criterion in `verification.json` still has no verdict the driver accepts, or is still ruled `fail` with no phase appended for it ([run-delivery.md](run-delivery.md) § Acceptance) |
 | `unpushed` | – | where the acceptance session delivers, `origin/<base>` still lacks commits of a repo of the slice's after the push check's nudges ([run-delivery.md](run-delivery.md) § Acceptance) |
 | `redaction` | – | a diff the driver hands an agent could not be redacted (`tools/redact_secrets.py`): a manifest's Secret it cannot bound (JSON, flow style, a line that reads as `kind: Secret` but is not a block-style key, a comment included), a diff that does not match its blobs, or a blob it could not read. The details name the file, side and line, never a line of it. No agent is handed that diff |
-| `plugin_version` | – | the installed plugin's version differs from the loop's own, at a start or before a dispatch ([run-loop.md](run-loop.md) § Protocol invariants) |
+| `plugin_version` | – | the installed plugin's version differs from the loop's own, at a start or before a dispatch, and the loop could not go on from it by itself ([run-loop.md](run-loop.md) § Protocol invariants) |
 | `protocol_failure` | – | a git command failed; an agent left uncommitted changes, or work on another branch; the worktree was dirty at a merge; a shared target's merge failed five times over; the primary repo is shared, or `kc env describe` does not answer; a `CLAUDE.md` procedure-doc pointer is missing; `.aiworkflowrc` no longer loads; the refactor check cannot count; a `verification.json` item carries a key outside the schema; the close-out store or `verification.json` does not read where the run goes by it; or a resume finds a tail that an older plugin began |
 | `lost_work` | – | a commit the driver recorded on a phase branch is not on it any more, and the branch is no rewrite of the phase's work onto its base, or a `pending` phase's branch carries commits the run has no record of ([below](#a-phases-branch-held-against-its-record)) |
 
@@ -213,8 +213,10 @@ wait to run instead: the full wait or none. What it answers is a signal, not a r
   `running: P4 code, 12m`, and the `next:` wait to re-arm with nothing read.
 - **6**, no `exit` recorded: `gone`, and the `next:` relaunch.
 
-Every `next:` that names a wait is followed by a `timeout:` line, the milliseconds the session's Bash call
-for it takes. A fixes pass's lines are its own ([run-delivery.md](run-delivery.md) § The fixes pass).
+Every `next:` names the installed plugin's script where that is newer, since the loop goes on from that one
+([run-loop.md](run-loop.md) § Protocol invariants). One that names a wait is followed by a `timeout:` line,
+the milliseconds the session's Bash call for it takes. A fixes pass's lines are its own
+([run-delivery.md](run-delivery.md) § The fixes pass).
 **`run_loop.py stop <slice-dir>`** sends the driver SIGINT, as Ctrl-C: the 130 path.
 
 ## Resume and crash recovery
@@ -226,7 +228,8 @@ that no review has read (before 0.9.28 the bail overwrote it, and slice 209 paid
 for that).
 
 A bail leaves each code repo on its base, but for one with uncommitted work or on a branch the run did not
-make. An interrupt, a halt and a kill leave everything as it stood, since a session may be gone back to.
+make. An interrupt, a halt, a kill and a newer plugin's driver that takes over leave everything as it stood,
+since a session may be gone back to.
 
 ### What a start does first
 
@@ -248,8 +251,9 @@ In this order:
    resume would else take the plan as it stands for the answer. It is `untold` until an exit 4 puts it, over
    any number of starts that end before they come to it. One of the fixes pass's is marked the same at its
    next start, so that a red build is asked about once more and not built again.
-6. **What refuses a start**: the plugin's version, an action owed before the run, a checkout on another
-   run's branch.
+6. **A newer installed plugin's driver takes over**, and begins this list anew. Then **what refuses a
+   start**: a plugin version it cannot go on from, an action owed before the run, a checkout on another run's
+   branch.
 7. **What came in over the stop** is told from the run's own (below). Then the tools and services are
    checked, and the installs run.
 8. **What the stop cut short after the phases is finished**, before the plan is read for a phase to run:

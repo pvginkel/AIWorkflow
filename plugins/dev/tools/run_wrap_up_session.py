@@ -21,6 +21,7 @@ from driver_config import MODELS, TIMEOUTS
 from gate_commands import NOTHING_RAN_HINT
 from kc_session import SPAWN_ENV, _transcript_path, spawn_flags
 from loop_basics import _clip, _read_json
+from loop_errors import NewerPlugin
 from loop_halts import UsageLimitHalt, session_limit_notice, usage_limit_notice
 from plugin_install import TOOLS_DIR
 from role_verdicts import WRAP_UP_LISTS, _verdict_valid
@@ -245,7 +246,7 @@ class RunWrapUpSession:
                 self._debrief(role, None, round_, TIMEOUTS[role])
                 self.log(f"{label} → timeout: {why}")
                 return why
-            except Exception:
+            except (Exception, NewerPlugin):
                 # Never a session to reattach to: the resume starts over.
                 self.state["in_flight"] = self._reattach
                 self._save_state()

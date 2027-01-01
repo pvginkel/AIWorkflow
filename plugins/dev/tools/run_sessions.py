@@ -74,17 +74,22 @@ class Round(NamedTuple):
 class RunSessions:
     """`RunLoop`'s dispatches."""
 
-    def _assert_current(self) -> None:
+    def _assert_current(self, plugin: bool = True,
+                        in_flight: bool = False) -> None:
         """Before the run and before every dispatch: the installed plugin —
         the one the agent about to run loads — is this loop's, and
         verification.json holds no key this loop would ignore. Each can change
-        under a running loop (a marketplace update, a newer agent)."""
-        said = assert_plugin_current("run_loop.py",
-                                     " plus --resume (a run loop resumes "
-                                     "from state.json)")
-        if said and not self._checkout_logged:
-            self._checkout_logged = True
-            self.log(f"[plugin] {said}")
+        under a running loop (a marketplace update, a newer agent). A newer
+        plugin is gone on from (newer_plugin.py), but for a dispatch to a
+        session of a round that is `in_flight`. `plugin` off, the keys
+        alone."""
+        if plugin:
+            said = assert_plugin_current(
+                "run_loop.py", " plus --resume (a run loop resumes from "
+                "state.json)", in_flight)
+            if said and not self._checkout_logged:
+                self._checkout_logged = True
+                self.log(f"[plugin] {said}")
         assert_verification_keys(self.slice_dir)
 
     def _commit_own_entries(self, before: str) -> None:
@@ -143,7 +148,7 @@ class RunSessions:
 
         def send():
             try:
-                self._assert_current()
+                self._assert_current(in_flight=True)
                 self._commit_own_entries(f"the {role} nudge" if role
                                          else "the nudge")
                 _, result = kc_session.run_kc_session(
@@ -398,7 +403,7 @@ class RunSessions:
 
         model, effort = MODELS[rd.role]
         self._assert_spec_on_base()
-        self._assert_current()
+        self._assert_current(in_flight=resume_session is not None)
         self._commit_own_entries(rd.name)
         return kc_session.run_kc_session(
             prompt=prompt,

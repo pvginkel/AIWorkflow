@@ -4,6 +4,32 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2027-01-01 — Both loops go on from a newer plugin by themselves (v0.11.6, AIWF-221)
+
+Every agent a loop starts loads the installed plugin. So a release stopped each running loop at its
+next dispatch, with a `plugin_version` bail, and a halt that outlasted one cost a second launch. The
+relaunch was the same each time, and the run stood still until a session made it: on 2026-12-23
+PilotApp slice 102's run stopped four times. The operator ruled on 2026-12-31 that the loop makes that
+relaunch itself.
+
+- **A loop that meets a newer plugin goes on from it,** at its start and before a dispatch. It is the
+  run loop, its fixes pass and the plan loop alike. The installed copy of its script takes the same
+  process over, with the options of the launch, and the log names both versions. A detached loop keeps
+  its pid, so a session's `wait` goes on through it, and the `next:` line then names the newer copy.
+- **It bails only where that fails,** and the bail says why: the installed plugin is an older one, its
+  copy isn't there or says that it is another version, or the newer loop ended before it had the run.
+  What that one said is then at the end of a detached loop's log.
+- **With a round in flight it still bails,** which is where a session ended without its verdict or its
+  commit and the loop was to go back to it. Where that bail falls is AIWF-212's.
+- **The plan loop's pass that was about to begin keeps its number** over such a move, as it does over a
+  usage limit.
+- **A loop that runs from a checkout** stays on it, as before.
+
+**What a project changes:** nothing. A loop that runs on an older version stops once more at this
+release, and is relaunched as before.
+
+`run-loop.md` § Protocol invariants has the rule, and `newer_plugin.py` is the new module.
+
 ## 2027-01-01 — A loop's log that another session replaced is opened anew (v0.11.5, AIWF-447)
 
 Once a slice's folder is committed, its `log.txt` is tracked. A `git stash` or a `git pull --rebase

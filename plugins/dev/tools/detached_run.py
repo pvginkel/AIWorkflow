@@ -28,9 +28,10 @@ import loop_log
 import pilot_steps
 import step_lists
 from loop_basics import _clip, _read_json
+from loop_errors import NewerPlugin
 from loop_halts import EXIT_HALTED, halted_said
 from loop_locks import driver_line, holder_note, note_fields, recorded_driver_live
-from plugin_install import TOOLS_DIR
+from plugin_install import TOOLS_DIR, newest_copy
 from spec_repo_push import spec_unpushed_line
 from step_lists import _append_wait_line, steps_shown
 
@@ -69,6 +70,8 @@ def _exit_status(exc: BaseException) -> int:
         return exc.code if isinstance(exc.code, int) else 1
     if isinstance(exc, KeyboardInterrupt):
         return 130
+    if isinstance(exc, NewerPlugin):
+        return 3        # the bail's, until that plugin's loop has the run
     return 1
 
 
@@ -205,8 +208,8 @@ def run_detached(loop, slice_arg: Path,
             first()
     print(f"driver detached: pid {pid} — it outlives this shell; "
           f"`{script.name} stop` interrupts it", flush=True)
-    print(f"next: python3 {script} wait {os.path.abspath(slice_arg)}",
-          flush=True)
+    print(f"next: python3 {newest_copy(script)} wait "
+          f"{os.path.abspath(slice_arg)}", flush=True)
     print(wait_timeout_line(), flush=True)
 
 
@@ -324,7 +327,9 @@ def wait_on_driver(slice_dir: Path, state_name: str, lock_name: str,
     wait to re-arm with its `timeout:` line (5), `ended(record, slice_dir)`'s lines
     for the exit recorded in `state_name` (0), or `gone` and the relaunch
     with `relaunch`'s flags (6) — or, `relaunch` a callable, the command
-    `relaunch(state, where)` names. Liveness is the flock or, on this host,
+    `relaunch(state, where)` names. Each command it names is the installed
+    plugin's where that is newer (`newest_copy`), as the loop's is by then, so
+    that the waits move on with it. Liveness is the flock or, on this host,
     the pid the state file records (`recorded_driver_live`), read again at
     each probe: a lock put back under a live driver is not `gone`.
 
@@ -355,7 +360,10 @@ def wait_on_driver(slice_dir: Path, state_name: str, lock_name: str,
         sys.exit(2)
     lock_path = slice_dir / lock_name
     where = os.path.abspath(slice_dir)
-    again = f"next: python3 {script} wait {where}\n{wait_timeout_line()}"
+
+    def again() -> str:
+        return (f"next: python3 {newest_copy(script)} wait {where}\n"
+                f"{wait_timeout_line()}")
 
     def running(state) -> bool:
         driver = state.get("driver") if isinstance(state, dict) else None
@@ -368,7 +376,7 @@ def wait_on_driver(slice_dir: Path, state_name: str, lock_name: str,
         print(f"Error: --for {for_seconds:g} is too short. The loop runs on "
               "its own, so a shorter wait finishes nothing sooner, and each "
               "return costs the session a call. Run the wait as it stands "
-              f"here, with no --for:\n{again}", file=sys.stderr)
+              f"here, with no --for:\n{again()}", file=sys.stderr)
         sys.exit(2)
     deadline = time.monotonic() + for_seconds
     progress = step_lists.StatePublisher(
@@ -388,7 +396,7 @@ def wait_on_driver(slice_dir: Path, state_name: str, lock_name: str,
     if running(state):
         stands = pilot_steps.active_summary(steps_shown(state))
         code, lines = WAIT_RUNNING, [
-            f"running: {stands}" if stands else "running", again]
+            f"running: {stands}" if stands else "running", again()]
     elif record is not None:
         code, lines = 0, ended(record, slice_dir)
     else:
@@ -396,7 +404,7 @@ def wait_on_driver(slice_dir: Path, state_name: str, lock_name: str,
                 else f"run {where} {relaunch}")
         code, lines = WAIT_KILLED, [
             "gone: the driver left no exit record",
-            f"next: python3 {script} {tail}"]
+            f"next: python3 {newest_copy(script)} {tail}"]
     print("\n".join(lines), flush=True)
     sys.exit(code)
 

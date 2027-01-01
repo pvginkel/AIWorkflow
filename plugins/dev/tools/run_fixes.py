@@ -17,6 +17,7 @@ import fixes_shared
 import kc_environment
 import loop_basics
 import loop_halts
+import newer_plugin
 import pilot_steps
 import push_ask
 import put_aside
@@ -27,7 +28,7 @@ from close_out_store import ReportError, store_path
 from detached_run import _exit_status, fixes_lines
 from driver_config import BAIL_DETAILS_CAP
 from loop_basics import _clip, _read_json
-from loop_errors import Bailout, FixesLeftOut, FixesSetupFailed, Halted
+from loop_errors import Bailout, FixesLeftOut, FixesSetupFailed, Halted, NewerPlugin
 from loop_halts import EXIT_HALTED, halt_cause, halt_facts, halt_requested
 from step_lists import (
     CLOSE_OUT_STEP,
@@ -92,6 +93,11 @@ class RunFixes:
         delivery's, with its document. After a 3 or a 4, whose bailout.json
         names the reason, the same command takes the pass up, `fixes_answer`
         carrying the answer where it is one of the pass's own."""
+        with newer_plugin.goes_on(self, "fixes"):
+            self._fixes_held()
+
+    def _fixes_held(self) -> None:
+        """The pass under run.lock, and its exit on record."""
         holder = self._slice_lock.acquire()
         if holder is not None:
             print(f"Error: {self._slice_lock.lock_path} is held — another "
@@ -163,7 +169,7 @@ class RunFixes:
             self._fixes_halted()
         try:
             self._assert_spec_on_base()
-            self._assert_current()
+            self._assert_current(plugin=False)
         except Bailout as e:
             print(f"Error: the fixes pass does not start — {e.details}",
                   file=sys.stderr)
@@ -210,7 +216,15 @@ class RunFixes:
                 self.log("[fixes] the pass was over when its driver was "
                          "stopped: nothing is left to do")
             else:
+                # Not among the refusals above: the newer plugin's driver goes
+                # on with a pass that has started. One that was over is none
+                # to go on with, and the next driver would begin it again.
+                self._assert_current()
                 self._fixes_pass()
+        except NewerPlugin as newer:
+            self.devlock.release(self.log)
+            self._leave_to(newer)
+            raise
         except KeyboardInterrupt:
             self.devlock.release(self.log)
             self.log("[fixes] interrupted — state.json is current; the same "

@@ -137,6 +137,13 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   the numbered questions, then a line per slice with what it `needs:`, read from the 41 runs of
   `docs/research/triage-answers-read-2026-10-30.md`; the Solution Known lane and its sweep are
   gone.
+- **A loop goes on from a newer installed plugin by itself, and no version is pinned for a run**
+  (2026-12-31, as the Fieldnotes reconciler proposed it). A loop that finds a newer one "before a
+  dispatch mid-run, with no round in flight, goes on from the installed version's path by itself, as at
+  a resume, in both run_loop.py and plan_loop.py; its log names both versions, and it bails only when
+  that relaunch fails". The ground: 28 reports from 8 repositories in ten weeks, each stop cleared by
+  the same relaunch, and the run standing still until a session made it. Pinning is out "since the
+  agents always load the installed plugin", whatever version the loop runs from.
 - **Cross-session messaging in headless sessions is kc's switch**, off by default
   (`crossSessionInbound: refuse` + deny `ListAgents` only; `SendMessage` kept for a session's own
   sub-agents). The plugin passes nothing — no agent-frontmatter `disallowedTools`, no kc

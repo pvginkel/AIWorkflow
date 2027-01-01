@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 from loop_basics import _read_json
-from loop_errors import Bailout
+from loop_errors import Bailout, NewerPlugin
 
 # The plugin manifest beside this tools/ directory — the installed clone has
 # the same layout as the repo.
@@ -154,8 +154,7 @@ def resolve_skills(text: str) -> list[tuple[str, Path | None]]:
 def stale_plugin(script: str) -> tuple[str, str, str] | None:
     """(this plugin's version, the installed one's, where the installed copy
     of `script` is) when the two versions differ, else None. Fail open — an
-    unknown version on either side is no evidence of a mismatch. The loops'
-    guard (`assert_plugin_current`) is its one caller."""
+    unknown version on either side is no evidence of a mismatch."""
     ours = plugin_version()
     installed = installed_plugin()
     if not ours or installed is None or installed[0] == ours:
@@ -178,31 +177,75 @@ def runs_from_checkout(tools_dir: Path | None = None) -> bool:
     return False
 
 
-def assert_plugin_current(script: str, rerun: str) -> str | None:
-    """Bail (`plugin_version`, an error) when this loop runs another plugin
-    version than the one its agents load: a newer agent writes what this
-    driver ignores, an older one misses what it expects. `script` is the
-    launching loop's filename, `rerun` how a relaunch picks the run up.
+def _number(version: str) -> tuple[int, ...] | None:
+    """`version` to compare by, None where it is no dotted number."""
+    try:
+        return tuple(int(part) for part in version.split("."))
+    except ValueError:
+        return None
+
+
+def _why_not_from(ours: str, version: str, loop: str) -> str | None:
+    """Why a loop of plugin `ours` does not go on by itself from `loop`, the
+    script of the installed `version`: None where it can. The copy has to say
+    itself that it is that version: one that says another would find itself
+    behind as well, and go on to itself for good."""
+    had, now = _number(ours), _number(version)
+    if had is None or now is None or now <= had:
+        return f"{version} is not a later version than {ours}"
+    if not Path(loop).is_file():
+        return f"{loop} is not there"
+    said = (_read_json(Path(loop).parent.parent / ".claude-plugin" / "plugin.json")
+            or {}).get("version")
+    return None if said == version else f"the copy there says it is {said}"
+
+
+def newest_copy(script: Path) -> Path:
+    """A loop's `script`, as a command that is to run next names it: the
+    installed copy where that is a newer one, which the loop went on from by
+    then, or will."""
+    stale = None if runs_from_checkout() else stale_plugin(script.name)
+    return script if stale is None or _why_not_from(*stale) else Path(stale[2])
+
+
+def assert_plugin_current(script: str, rerun: str,
+                          in_flight: bool = False) -> str | None:
+    """Hold this loop to the plugin version its agents load: a newer agent
+    writes what this driver ignores, an older one misses what it expects.
+    Where a newer one is installed the loop goes on from that (`NewerPlugin`).
+    It bails (`plugin_version`, an error) where it cannot (`_why_not_from`),
+    and where a round is `in_flight`, its session over and not ruled on.
+    `script` is the launching loop's filename, `rerun` how a relaunch by hand
+    picks the run up.
 
     Relaxed for a loop run from a checkout (runs_from_checkout): a session
     given a branch with `--plugin-dir` launches the branch's loop, while
     every agent it dispatches loads the installed plugin, since a
     `kc session` takes no plugin directory. That difference is the run's
-    premise, not a stale copy, so it does not bail: the line saying so is
-    returned for the log. None otherwise."""
+    premise, not a stale copy, so the loop stays what it is: the line saying
+    so is returned for the log. None otherwise."""
     stale = stale_plugin(script)
     if stale is None:
         return None
-    ours, version, relaunch = stale
+    ours, version, installed = stale
     if runs_from_checkout():
         return (f"this loop runs plugin {ours} from a checkout "
                 f"({TOOLS_DIR.parent}), a --plugin-dir run; the agents it "
                 f"dispatches load the installed {version}, and the version "
                 "guard lets that pass")
-    raise Bailout(
-        "plugin_version",
-        details=f"this loop runs plugin {ours} from {TOOLS_DIR}; the "
-                f"installed plugin is {version}, which the agents it "
-                "dispatches load, so driver and agents disagree on what they "
-                f"hand each other. Relaunch from {relaunch} with the same "
-                f"arguments{rerun}.")
+    differ = (f"this loop runs plugin {ours} from {TOOLS_DIR}; the "
+              f"installed plugin is {version}, which the agents it "
+              "dispatches load, so driver and agents disagree on what they "
+              "hand each other. ")
+    by_hand = f"Relaunch from {installed} with the same arguments{rerun}."
+    why = ("a round is in flight, whose session it was about to go back to"
+           if in_flight else _why_not_from(ours, version, installed))
+    if why is None:
+        raise NewerPlugin(
+            ours, version, installed,
+            differ + "The loop went on from that one by itself, which ended "
+            "before it had taken the run over: what it said is on stderr, a "
+            "detached loop's at the end of its log. " + by_hand)
+    raise Bailout("plugin_version", details=(
+        f"{differ}The loop does not go on from that one by itself: {why}. "
+        + by_hand))
