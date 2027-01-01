@@ -4,6 +4,19 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2027-01-01 — The names of the environment's variables are listed with `compgen -e` (v0.11.4, AIWF-449)
+
+The plan-preparer and the plan-slice skill told an agent to list them with `env | cut -d= -f1`. `cut`
+prints a line without a `=` whole, so of a value of several lines nearly everything comes out. On
+2026-12-30 a planning's sub-agent ran it in an Ansible environment, and two SSH private keys landed in
+its transcript. `compgen -e`, a builtin of bash, prints the names alone. The operator ruled the change
+on 2027-01-01.
+
+- **`agents/plan-preparer.md`** step 2 and **`skills/plan-slice/SKILL.md`**, where the continuation
+  checks what a restart brought, give `compgen -e`.
+- **The `kubecoder` plugin's kubecoder-env skill** says the same from its 0.19.7, with the form for a
+  tool container.
+
 ## 2026-12-31 — After a merge, only the apps it touches are tested again (v0.11.3, AIWF-436)
 
 Where others had pushed after a slice's full test run, the driver made that run again before the push,

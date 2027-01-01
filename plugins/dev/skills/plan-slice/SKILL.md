@@ -264,7 +264,7 @@ you never run it. It is an `action` for the operator or Pilot, put before the lo
 
 Commit everything the turn wrote before it ends. The continuation that reads the action done looks
 at each fact of the check itself: a tool among `kc env describe`'s sections, a service among its
-services, a checkout by its folder, and a secret by its variable's name (`env | cut -d= -f1`) or
+services, a checkout by its folder, and a secret by its variable's name (`compgen -e`) or
 its file's path, never a value. With all of them there, prove a seed that waited for one
 ([below](#a-repository-the-slice-creates)) and launch the loop. With one missing, launch nothing:
 the restart is asked again, in a new document that says what was found.
