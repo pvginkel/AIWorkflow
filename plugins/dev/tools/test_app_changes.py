@@ -14,6 +14,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import app_changes  # noqa: E402
+import kc_environment  # noqa: E402
+from kc_environment import MANIFEST_REL  # noqa: E402
 from repo_apps import RepoApps  # noqa: E402
 from testkit_apps import FILES  # noqa: E402
 from testkit_driver import patched  # noqa: E402
@@ -236,6 +238,25 @@ def test_a_component_that_names_a_file_has_its_app_touched_beside_the_files_own(
             edit(repo, path, "two\n")
             assert list(app_changes.touched(apps, "HEAD~1", "HEAD", uses)
                         ) == named, path
+
+
+def test_the_apps_that_another_tree_lists_are_those_of_its_own_manifest():
+    """Which is checked out nowhere. A tree with none is the caller's to answer
+    for."""
+    with a_repo() as repo, patched(
+            kc_environment, load_project_dirs=lambda cwd: {
+                name: Path(cwd) for name in (
+                    Path(cwd) / MANIFEST_REL).read_text().split()}):
+        edit(repo, str(MANIFEST_REL), "root core:backend core:frontend\n")
+        edit(repo, str(MANIFEST_REL), "films:app\n")
+        assert app_changes.listed_on(repo, "HEAD~1") == {"root", "core"}
+        assert app_changes.listed_on(repo, "HEAD^{tree}") == {"films"}
+        try:
+            app_changes.listed_on(repo, "HEAD~2")
+        except ValueError as e:
+            assert str(MANIFEST_REL) in str(e)
+        else:
+            raise AssertionError("a tree with no manifest lists no app")
 
 
 def test_two_trees_that_git_cannot_compare_are_the_callers_to_answer_for():

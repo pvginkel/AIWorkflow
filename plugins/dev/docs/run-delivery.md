@@ -386,11 +386,14 @@ there.
   added, and the command names it as not tested on the head that is pushed, with what of it came in.
   Where the project's command gives no answer it names the components of it that are not gated, and
   leaves out an app of which every one is. In a repo whose project says nothing of what its apps use it
-  names none, as it names no app that it spares there. One that a commit of the session's own changed or
-  added before the rebase it doesn't know of.
-- **None of these is green on what goes out.** The round's hand-back names each app that is spared, that
-  such a gate ran or that the session changed or added so as not tested there, with the run that tested
-  it last.
+  names none, as it names no app that it spares there.
+- **Any other app that holds a change of the slice's on that head** is not gated either, and the command
+  names it the same way: one that others moved the change into, or one that a commit of the session's own
+  changed or added. It goes by where the change is now, as the full test run made again does
+  ([run-tail.md](run-tail.md) § Full test run). Where it can't tell, it names every other app, and why. In
+  a shared checkout it takes what the session pushed of its own before another rebase for others'.
+- **None of these is green on what goes out.** The round's hand-back names each app that the command
+  gives as not tested so, with the run that tested it last, if any did.
 - A procedure doc may order more after a rebase, and this takes nothing of that back.
 
 Where a build of the driver's is red behind that round, the driver follows it again once the session

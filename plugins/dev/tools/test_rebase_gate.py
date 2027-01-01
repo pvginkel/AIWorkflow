@@ -35,6 +35,7 @@ SLICES = [*CORE, *PROJECTS]
 DIFFER = "its files differ between the two heads"
 ITS_OWN = "a file of its own changed"
 NOTHING = "Nothing is to be gated for what came in."
+ORIGIN = "refs/remotes/origin/main"
 
 
 def printing(answer):
@@ -63,6 +64,7 @@ class World:
         sh(root, "init", "-q", "-b", "main")
         sh(root, "add", "-A")
         sh(root, "commit", "-qm", "init")
+        sh(root, "update-ref", ORIGIN, "HEAD")
         return root
 
     @staticmethod
@@ -74,19 +76,44 @@ class World:
         """The slice's commit in `root` rebased onto others' changes of
         `paths`: the head before that."""
         root = root or self.repo
-        fork = sh(root, "rev-parse", "HEAD")
         work = root / API
         edit(root, API, (work.read_text() if work.exists() else "")
              + "the slice's\n")
+
+        def theirs():
+            for path in paths:
+                edit(root, path, "theirs\n" if path != ".aiworkflowrc"
+                     else (root / path).read_text() + "# theirs\n")
+        return self.onto(theirs, root)
+
+    def onto(self, theirs, root=None):
+        """What stands in `root` rebased onto what `theirs` commits on origin's
+        branch: the head before that."""
+        root = root or self.repo
         before = sh(root, "rev-parse", "HEAD")
-        sh(root, "checkout", "-q", "--detach", fork)
-        for path in paths:
-            edit(root, path, "theirs\n" if path != ".aiworkflowrc"
-                 else (root / path).read_text() + "# theirs\n")
-        theirs = sh(root, "rev-parse", "HEAD")
+        sh(root, "checkout", "-q", "--detach", ORIGIN)
+        theirs()
+        sh(root, "update-ref", ORIGIN, "HEAD")
         sh(root, "checkout", "-q", "main")
-        sh(root, "rebase", "-q", theirs)
+        sh(root, "rebase", "-q", ORIGIN)
         return before
+
+    def moves(self, old, new):
+        """Others' commit that moves the file `old` to `new`."""
+        (self.repo / new).parent.mkdir(parents=True, exist_ok=True)
+        sh(self.repo, "mv", old, new)
+        sh(self.repo, "commit", "-qm", f"{old} moved")
+
+    def pushes(self):
+        """What stands in the repository goes out of this checkout."""
+        sh(self.repo, "update-ref", "-m", "update by push", ORIGIN, "HEAD")
+
+    def holds(self, before, *slices, **given):
+        """The apps that the command gives as holding a change of the slice's,
+        each with what of it came in, and why nobody can tell."""
+        _, _, [here] = rebase_gate.owed(self.repo, before, slices or CORE,
+                                        **given)
+        return here.holds, here.unsure
 
     def asks(self, before, *slices, root=None, beside=()):
         """The command's answer: what it names in each repository, by the
@@ -178,15 +205,12 @@ def test_an_app_that_the_answer_does_not_have_is_gated_after_any_rebase():
 def test_the_key_is_the_rebased_trees_own():
     """One that came in counts at once."""
     with world(answer=None) as w:
-        fork = sh(w.repo, "rev-parse", "HEAD")
         edit(w.repo, API, "the slice's\n")
-        before = sh(w.repo, "rev-parse", "HEAD")
-        sh(w.repo, "checkout", "-q", "--detach", fork)
-        w.says(w.repo, printing(USES))
-        edit(w.repo, f"{UI}/button.ts", "theirs\n")
-        theirs = sh(w.repo, "rev-parse", "HEAD")
-        sh(w.repo, "checkout", "-q", "main")
-        sh(w.repo, "rebase", "-q", theirs)
+
+        def theirs():
+            w.says(w.repo, printing(USES))
+            edit(w.repo, f"{UI}/button.ts", "theirs\n")
+        before = w.onto(theirs)
         assert w.asks(before, *CORE)["App"] == (
             {"core": f"it uses {UI}, which changed"}, {}, [])
 
@@ -243,8 +267,182 @@ def test_one_that_is_gone_with_the_rebase_is_said_to_be():
         code, said = w.prints(
             w.repo, "--before", w.rebased("docs/page.md"), "--gate-ran",
             w.repo, "films")
-        assert code == 0 and said.splitlines()[1:] == [
-            f"No more in {w.repo}: films.", NOTHING]
+        assert code == 0 and said.endswith(
+            f"No more in {w.repo}: films.\n{NOTHING}\n")
+
+
+# -- any other app that holds a change of the slice's --------------------------
+
+SHARED = "apps/projects/backend/shared.py"
+MANIFEST = ".kubecoder/project.yaml"
+
+
+def with_films(w, *more, at="apps/films"):
+    """The manifest lists the app `films` from now on, with its files in the
+    folder `at`, and `more` is committed with it: kc lists it where that
+    manifest is checked out."""
+    w.lists[w.repo] = lambda cwd: {**apps_components(cwd), **(
+        {"films:app": w.repo / at} if "films" in (
+            Path(cwd) / MANIFEST).read_text() else {})}
+    for path in more:
+        (w.repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (w.repo / path).write_text("new\n")
+    edit(w.repo, MANIFEST, "projects: {films: {}}\n")
+
+
+@contextlib.contextmanager
+def films_world(**kw):
+    """A `world` in which kc's list goes by the manifest that is there, which
+    the tree of another commit has in a folder of its own."""
+    with world(answer={**USES, "films": []}, **kw) as w, patched(
+            kc_environment, load_project_dirs=lambda cwd: w.lists.get(
+                Path(cwd), w.lists[w.repo])(cwd)):
+        yield w
+
+
+def sharing(w, on):
+    """Whether kc marks the repository of `w` shared."""
+    return patched(kc_environment,
+                   shared_repo_dirs=lambda: {w.repo} if on else set())
+
+
+def test_an_app_that_others_moved_the_slices_change_into_is_named():
+    """And neither gated nor told of as one that anything of the slice's ran.
+    An app that only others changed isn't named, nor is one of the slice's."""
+    def listed(w):
+        with_films(w)
+        w.moves("README.md", "apps/films/README.md")
+
+    for theirs, holds in (
+            (lambda w: w.moves(API, SHARED), {"projects": ITS_OWN}),
+            (lambda w: w.moves(f"{UI}/button.ts", SHARED), {}),
+            (lambda w: edit(w.repo, PROJECTS_API, "theirs\n"), {}),
+            (listed, {"films": ITS_OWN})):
+        with films_world() as w:
+            for path in (API, "README.md"):
+                edit(w.repo, path, "one\nthe slice's\n")
+            before = w.onto(lambda w=w, theirs=theirs: theirs(w))
+            assert w.holds(before, "root", "pilot-ui", *CORE) == (holds, "")
+            code, said = w.prints(w.repo, "--before", before, "--slice",
+                                  "root", "pilot-ui", *CORE)
+            assert code == 0 and "ran them since" not in said
+            for app in ("projects", "films"):
+                assert (f"though a change of the slice's is in these by now:\n"
+                        f"- {app} (" in said) is (app in holds), said
+                assert f"{app}, whole" not in said
+
+
+def test_so_is_one_that_others_listed_over_the_slices_change():
+    """Over a folder that it is in, and over another repository of the run that
+    the slice changed, whose files are then the app's."""
+    with films_world() as w:
+        edit(w.repo, "tools/run.py", "the slice's\n")
+        before = w.onto(lambda: with_films(w, at="tools"))
+        assert w.holds(before, "root", "pilot-ui")[0].keys() == {"films"}
+    for changed in (True, False):
+        with films_world() as w:
+            client = w.beside("Client")
+            was = sh(client, "rev-parse", "HEAD^{tree}")
+            edit(w.repo, API, "the slice's\n")
+            if changed:
+                edit(client, "a.txt", "the slice's\n")
+            head = sh(client, "rev-parse", "HEAD")
+            before = w.onto(lambda w=w: with_films(w, at="../Client"))
+            assert w.holds(before, without=[(client, was, head)])[0].keys() \
+                == ({"films"} if changed else set())
+
+
+def test_so_is_one_that_a_commit_of_the_sessions_own_changed_or_added():
+    """Before the rebase, or in it. One that it only listed among them."""
+    with films_world() as w:
+        before = w.rebased("docs/page.md")
+        assert w.holds(before) == ({}, "")
+        edit(w.repo, PROJECTS_API, "a repair\n")
+        assert w.holds(before)[0] == {"projects": ITS_OWN}
+        again = w.onto(lambda: edit(w.repo, "docs/more.md", "theirs\n"))
+        assert w.holds(again)[0] == {"projects": UNTOUCHED}
+    for more in ((), ("apps/films/app.py",)):
+        with films_world() as w:
+            (w.repo / "apps/films").mkdir()
+            with_films(w, *more)
+            before = w.rebased("docs/page.md")
+            assert w.holds(before)[0] == {
+                "root": UNTOUCHED, "films": UNTOUCHED}, more
+
+
+def test_a_change_that_was_on_origin_before_the_move_is_the_slices_too():
+    """By the tree that the dispatch has of before the slice's work, with what
+    the session took in since: in its first rebase, and in one after a push of
+    its own. An app that others alone changed is none of them."""
+    with films_world() as w:
+        was = sh(w.repo, "rev-parse", "HEAD^{tree}")
+        edit(w.repo, API, "one\nthe slice's\n")
+        w.pushes()
+        edit(w.repo, "apps/core/late.py", "the slice's\n")
+        without = [(w.repo, was, sh(w.repo, "rev-parse", "HEAD"))]
+        before = w.onto(lambda: w.moves(API, SHARED))
+        assert w.holds(before) == ({}, "")
+        assert w.holds(before, without=without) == ({"projects": ITS_OWN}, "")
+    for shared in (False, True):
+        with films_world() as w, sharing(w, shared):
+            was = sh(w.repo, "rev-parse", "HEAD^{tree}")
+            edit(w.repo, API, "one\nthe slice's\n")
+            without = [(w.repo, was, sh(w.repo, "rev-parse", "HEAD"))]
+            before = w.onto(lambda w=w: edit(w.repo, PROJECTS_API, "theirs\n"))
+            assert w.holds(before, without=without) == ({}, "")
+            w.pushes()
+            assert w.holds(before, without=without) == ({}, "")
+            edit(w.repo, "apps/core/late.py", "the session's\n")
+            before = w.onto(lambda w=w: w.moves(API, "docs/shared.py"))
+            assert w.holds(before, without=without) == (
+                {"docs": ITS_OWN}, ""), shared
+
+
+def test_what_was_pushed_from_here_is_the_slices_but_in_a_shared_checkout():
+    """A commit that the session made and pushed before another rebase. Other
+    sessions push from a shared one too."""
+    for shared, holds in ((False, {"projects": UNTOUCHED}), (True, {})):
+        with films_world() as w, sharing(w, shared):
+            was = sh(w.repo, "rev-parse", "HEAD^{tree}")
+            edit(w.repo, API, "the slice's\n")
+            without = [(w.repo, was, sh(w.repo, "rev-parse", "HEAD"))]
+            edit(w.repo, PROJECTS_API, "a repair\n")
+            w.pushes()
+            edit(w.repo, "apps/core/late.py", "the session's\n")
+            before = w.onto(lambda w=w: edit(w.repo, "docs/page.md", "theirs\n"))
+            assert w.holds(before, without=without) == (holds, ""), shared
+
+
+def test_where_nobody_can_tell_every_other_app_is_named_with_why():
+    with films_world() as w:
+        before = w.rebased("docs/page.md")
+        sh(w.repo, "update-ref", "-d", ORIGIN)
+        code, said = w.prints(w.repo, "--before", before, "--slice", *CORE,
+                              "--gate-ran", w.repo, "projects")
+        assert code == 0 and (
+            f"Not gated for what came in, and not tested on this head, in "
+            f"{w.repo}. Nobody can tell whether a change of the slice's is in "
+            f"these by now, since {w.repo} has no origin/main:\n"
+            f"- root (root, pilot-ui): {UNTOUCHED}\n"
+            f"- docs (docs:core, docs:root): {ITS_OWN}\n{NOTHING}\n"
+            ) in said, said
+
+
+def test_without_the_projects_answer_it_is_named_for_what_is_not_gated():
+    """Each component whose files differ is, and so is the whole of an app that
+    has no other."""
+    with world(command="exit 1") as w:
+        edit(w.repo, API, "one\nthe slice's\n")
+        before = w.onto(lambda: w.moves(API, "apps/core/docs/shared.py"))
+        assert w.asks(before, *CORE)["App"][1] == {"docs:core": DIFFER}
+        code, said = w.prints(w.repo, "--before", before, "--slice", *CORE)
+        assert code == 0 and ("is in these by now:\n- docs (docs:root): it may "
+                              "use what came in\n") in said, said
+    with world(command="exit 1") as w:
+        edit(w.repo, API, "one\nthe slice's\n")
+        before = w.onto(lambda: w.moves(API, SHARED))
+        assert w.asks(before, *CORE)["App"][1] == {"projects:backend": DIFFER}
+        assert w.holds(before) == ({}, "")
 
 
 # -- a project that says nothing -----------------------------------------------

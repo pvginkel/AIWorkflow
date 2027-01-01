@@ -29,7 +29,7 @@ Everything here takes the `RunLoop` it works for as `loop`, and reaches the
 driver through its methods alone (loop_errors.py says why). Stdlib only.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -301,13 +301,22 @@ def brought(loop, root: Path, was: str, now: str) -> list[tuple[str, str]]:
     if base is None or not loop.git_ok("rev-parse", "--verify", "--quiet", ref,
                                        root=root):
         return []
+    return brought_by(loop, root, ref, was, now,
+                      lambda new: _known(loop, root, base, was, new))
+
+
+def brought_by(loop, root: Path, ref: str, was: str, now: str,
+               mine: Callable[[list[str]], set[str]]) -> list[tuple[str, str]]:
+    """`brought`, by `ref`, origin's branch, and by `mine`, which gives those of
+    some commits of that branch that are the slice's."""
     fork = loop.git("merge-base", ref, now, root=root, check=False)
     start = fork and loop.git("merge-base", was, fork, root=root, check=False)
     if not start:
         raise ValueError(f"git finds no commit that {was[:12]}, {now[:12]} "
-                         f"and origin/{base} have in common")
+                         f"and {ref.removeprefix('refs/remotes/')} have in "
+                         "common")
     new = loop.git("rev-list", fork, f"^{was}", root=root).split()
-    ours = _known(loop, root, base, was, new)
+    ours = mine(new)
     if ours:
         return _others(loop, root, was, fork, ours)
     return [(start, fork)] if new else []

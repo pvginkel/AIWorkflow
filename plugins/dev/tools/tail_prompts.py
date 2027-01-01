@@ -277,9 +277,8 @@ TEST_ORIGIN_LEFT = """\
 # else empty.
 REBASE_GATE_BLOCK = """\
 - After a rebase of yours the push rests on the gate that this command names for
-  that repo. Ask it on the head you push, and run that gate there yourself. An
-  app that it spares is not tested there, and neither is one that it gives as
-  run by a gate of the driver's:
+  that repo. Ask it on the head you push, and run that gate there yourself. Any
+  other app that it names is not tested there:
 {rows}
 """
 REBASE_GATE_ROW = "  - {root}: `{command}`{tested}"

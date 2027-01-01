@@ -12,7 +12,6 @@ One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's 
 and its other parts through `self`.
 """
 
-import tempfile
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,7 +22,6 @@ import loop_git
 import slice_commits
 from close_out_text import _join
 from gate_commands import gate_cmd_key
-from kc_environment import MANIFEST_REL
 from loop_errors import Bailout
 from repo_apps import RepoApps, app_of
 
@@ -420,7 +418,7 @@ class RunSweepMerge:
             laid = self._with_origin(root, sweep["commits"][str(root)], was)
             if laid == was:
                 return set()
-            return (set(new) & self._apps_listed_on(root, laid)) \
+            return (set(new) & app_changes.listed_on(root, laid)) \
                 - self._apps_between(root, apps, laid, tree) \
                 - self._apps_slice_changed(root, apps, self._slices_own)
         except (ValueError, Bailout) as e:
@@ -430,18 +428,6 @@ class RunSweepMerge:
                      "since the driver cannot tell what origin brought: "
                      f"{why}")
             return set()
-
-    @staticmethod
-    def _apps_listed_on(root: Path, tree: str) -> set[str]:
-        """The apps of the repo at `root` by its manifest on `tree`, which is
-        checked out nowhere: kc needs that one file to list them. ValueError or
-        a Bailout where there is none, or kc cannot read it."""
-        with tempfile.TemporaryDirectory(prefix="manifest-") as tmp:
-            at = Path(tmp) / Path(root).name
-            (at / MANIFEST_REL).parent.mkdir(parents=True)
-            (at / MANIFEST_REL).write_bytes(loop_git._git_bytes(
-                root, "show", f"{tree}:{MANIFEST_REL}"))
-            return set(map(app_of, kc_environment.load_project_dirs(at)))
 
     def _left_out_laid(self, sweep: dict, root: Path) -> tuple[str, list[dict]]:
         """The tree on which the full test run `sweep` left out apps of the repo

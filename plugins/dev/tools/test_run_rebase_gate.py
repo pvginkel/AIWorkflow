@@ -79,13 +79,14 @@ def rows(a):
     last), and behind those, where it gives any, the apps that a gate alone
     ran, by their repo."""
     out = {}
-    lines = a.r._rebase_gate_block().splitlines()
-    for line in lines[4:]:
+    for line in a.r._rebase_gate_block().splitlines():
+        if not line.startswith("  - "):
+            continue
         root, _, rest = line.removeprefix("  - ").partition(": `")
         command, _, last = rest.partition("`")
         opening = f"python3 {TOOLS_DIR / 'rebase_gate.py'} {root} --before {HEAD}"
         assert command.startswith(opening), line
-        given = {"slice": {}, "beside": {}, "gate-ran": {}}
+        given = {"slice": {}, "beside": {}, "gate-ran": {}, "without": {}}
         for each in " ".join(shlex.split(
                 command.removeprefix(opening))).split("--")[1:]:
             flag, *words = each.split()
@@ -109,14 +110,21 @@ def answers(command, before):
     return out.getvalue()
 
 
-def after(a, root, *paths):
-    """What the dispatch's command for the repo at `root` prints once changes of
-    `paths` came in there."""
+def command_of(a, root):
+    """The dispatch's command for the repo at `root`."""
     [command] = [line.split("`")[1]
                  for line in a.r._rebase_gate_block().splitlines()
                  if line.startswith(f"  - {root}: ")]
+    return command
+
+
+def after(a, root, *paths):
+    """What the dispatch's command for the repo at `root` prints once changes of
+    `paths` came in there."""
+    command = command_of(a, root)
     before = sh(root, "rev-parse", "HEAD")
     a.commit(*paths, root=root)
+    sh(root, "update-ref", "refs/remotes/origin/main", "HEAD")
     return answers(command, before)
 
 
@@ -309,6 +317,64 @@ def test_an_app_that_origin_moved_a_change_of_the_slices_into_is_given():
                         ) is (mine or app == "films")
                 assert rows(a)["repo"][3:] == (
                     ({"repo": [app]},) if mine else ()), (to, path)
+
+
+def test_the_command_has_what_stood_there_but_for_the_slices_change():
+    """For each repo of the run that the slice changed, whichever is asked
+    about, and with what origin brought since. Where the driver cannot tell
+    what the slice changed there it has none, and the log says so."""
+    def given(a, root):
+        words = shlex.split(command_of(a, root))
+        return {Path(words[at + 1]).name: tuple(words[at + 2:at + 4])
+                for at, word in enumerate(words) if word == "--without"}
+
+    def now(root):
+        return sh(root, "rev-parse", "HEAD^{tree}")
+
+    with world(says()) as a:
+        far = with_origin(a.tmp, a.repo)
+        sib, other = (a.sibling(name, lists=books)
+                      for name in ("Library", "Other"))
+        pushed(far, PROJECTS_API, "theirs\n")
+        without = {"repo": sh(far, "rev-parse", "HEAD^{tree}"),
+                   "Library": now(sib)}
+        a.phase("1", API)
+        a.phase("2", "books/a.py", root=sib, target="../Library")
+        a.full_run()
+        sh(a.repo, "fetch", "-q")
+        sh(a.repo, "rebase", "-q", "origin/main")
+        for root in (a.repo, sib, other):
+            assert given(a, root) == {
+                at.name: (without[at.name], sh(at, "rev-parse", "HEAD"))
+                for at in (a.repo, sib)}
+        assert "[acceptance]" not in a.log
+        a.r.state["phases"]["2"].pop("landed")
+        assert given(a, a.repo).keys() == {"repo"}
+        assert ("[acceptance] Library: an app that others move a change of the "
+                "slice's into is named after a rebase of the session's only "
+                "where the change is not on origin before it, since") in a.log
+
+
+def test_a_change_that_went_out_before_others_moved_it_is_named_where_it_is():
+    """In a round after the one that pushed it: the session's rebase takes the
+    move in, and what the session itself pushes is another commit."""
+    with world(says()) as a:
+        far = with_origin(a.tmp, a.repo)
+        a.phase("1", API)
+        assert a.full_run() == ["core"]
+        sh(a.repo, "push", "-q", "origin", "main")
+        command = command_of(a, a.repo)
+        sh(far, "pull", "-q", "--ff-only")
+        moved(far, API, "apps/projects/backend/shared.py")
+        before = a.commit("apps/core/late.py")
+        sh(a.repo, "fetch", "-q")
+        sh(a.repo, "rebase", "-q", "origin/main")
+        for pushes in (False, True):
+            if pushes:
+                sh(a.repo, "push", "-q", "origin", "main")
+            assert ("though a change of the slice's is in these by now:\n"
+                    "- projects (projects:backend): a file of its own changed\n"
+                    ) in answers(command, before), pushes
 
 
 def test_every_left_out_app_is_given_where_the_driver_cannot_tell():
@@ -516,14 +582,20 @@ def test_the_note_on_an_app_not_run_gives_way_to_a_rebase_of_the_sessions():
             a.sweep, SWEEP_STANCE_TEST_GREEN, True)
 
 
-def rebases(t, said, path):
-    """The acceptance session's effect: others push a change of `path`, it
-    takes that in as its dispatch has it, and pushes."""
+def rebases(t, said, path=None, resolves=None):
+    """The acceptance session's effect: others push a change of `path`, where
+    one is given, it takes origin in as its dispatch has it, ending by
+    `resolves` a rebase that stops on a conflict, and pushes."""
     def effect(loop):
-        t.others_push(path)(loop)
+        if path:
+            t.others_push(path)(loop)
         before = sh(t.repo, "rev-parse", "HEAD")
         sh(t.repo, "fetch", "-q")
-        sh(t.repo, "rebase", "-q", "origin/main")
+        if resolves:
+            t.r._git_attempt("rebase", "-q", "origin/main", root=t.repo)
+            resolves()
+        else:
+            sh(t.repo, "rebase", "-q", "origin/main")
         [row] = [line for line in agent_prompt(loop, -1).splitlines()
                  if "rebase_gate.py" in line]
         said.append(answers(row.split("`")[1], before))
@@ -623,6 +695,43 @@ def test_a_whole_run_names_the_app_that_a_later_phase_added_as_not_tested():
         prompt = flat(agent_prompt(t.r, -1))
         assert f"core in full test run r1 and root, films in {SINCE}" in prompt
         assert "films → left out" not in prompt
+
+
+def test_a_whole_run_names_the_app_that_others_moved_the_slices_change_into():
+    """They edited the file too, so that git sees no move: the driver leaves
+    origin out, and the session puts the slice's line where the file is now. The
+    app was left out, or came with the move."""
+    for old, adds, line in (
+            (API, {}, "projects (projects:backend)"),
+            ("README.md", {"films:app": "apps/films"}, "films (films:app)")):
+        new = f"apps/{line.partition(' ')[0]}/backend/shared.py"
+        with trial(WITH_FILMS) as t:
+            t.plan(phases=[phase_section("1", "The work", "root")])
+            text, said = "theirs\n" * 9, []
+
+            def moves(loop, t=t, old=old, new=new, adds=adds, text=text):
+                t.others_move(old, new, adds)(loop)
+                t.others_push(new, text)(loop)
+
+            def resolves(t=t, old=old, new=new, text=text):
+                (t.repo / new).write_text(text + "more\n")
+                sh(t.repo, "rm", "-q", "--ignore-unmatch", old)
+                sh(t.repo, "add", "-A")
+                sh(t.repo, "-c", "core.editor=true", "rebase", "--continue")
+
+            assert t.starts([
+                (*V["exec_done"], t.writes(old)), V["review_signoff"],
+                (*V["doc_done"], moves),
+                (*V["test_clean"], rebases(t, said, resolves=resolves))
+            ]) == 0, t.log[-3000:]
+            assert "CONFLICT (modify/delete)" in t.log
+            assert sh(t.repo, "show", "--name-only", "--format=",
+                      "origin/main").splitlines() == [new]
+            assert line.partition(" ")[0] not in t.apps_run()
+            [answer] = said
+            assert (f"in {t.repo}, though a change of the slice's is in these "
+                    f"by now:\n- {line}: a file of its own changed\n"
+                    ) in answer, answer
 
 
 def test_a_whole_run_has_an_app_that_origin_alone_added_for_none_of_the_slices():

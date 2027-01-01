@@ -16,11 +16,13 @@ import tempfile
 from collections.abc import Collection, Iterable
 from pathlib import Path
 
+import kc_environment
 import loop_git
 import project_command
 import project_config
 from close_out_text import _join
 from gate_commands import owned_files
+from kc_environment import MANIFEST_REL
 from loop_basics import _clip
 from repo_apps import RepoApps, app_of
 
@@ -172,6 +174,18 @@ def owned(apps: RepoApps, old: str, new: str) -> dict[str, set[str]]:
     return owned_files(
         project_config.load(apps.root).component_paths, apps.dirs, apps.root,
         lambda globs: loop_git.changed_names(apps.root, old, new, *globs))
+
+
+def listed_on(root: Path, tree: str) -> set[str]:
+    """The apps of the repository at `root` by its manifest on `tree`, which is
+    checked out nowhere: kc needs that one file to list them. ValueError or a
+    Bailout where there is none, or kc cannot read it."""
+    with tempfile.TemporaryDirectory(prefix="manifest-") as tmp:
+        at = Path(tmp) / Path(root).name
+        (at / MANIFEST_REL).parent.mkdir(parents=True)
+        (at / MANIFEST_REL).write_bytes(loop_git._git_bytes(
+            root, "show", f"{tree}:{MANIFEST_REL}"))
+        return set(map(app_of, kc_environment.load_project_dirs(at)))
 
 
 def _holds(at: Path, files: Collection[Path]) -> bool:

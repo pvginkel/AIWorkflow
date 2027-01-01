@@ -54,11 +54,9 @@ them — anything the dispatch does not pre-authorize stays operator-gated.
    went green in between, the head before the first of them, and goes by what changed since.
    Gate every component it has under `Gate`, an app that stands there whole with `lint`, `build` and
    `test` of each of its components, and nothing else for the rebase but what your procedure doc
-   orders beside it. An app that it spares is not tested on what you push. Neither is one that it
-   gives as run by a gate of the driver's, since that gate ran before your rebase, nor one that the
-   command doesn't know of: marked left out and changed by a commit of yours before the rebase, or
-   added by such a commit. Your hand-back's `summary` names each of these as that, with the run that
-   tested it last, and no result of one is evidence of a green suite on the pushed tree. Where the
+   orders beside it. Each app that it gives as not tested on this head, your hand-back's `summary`
+   names as not tested on what you push, with the run that tested it last where your dispatch has one.
+   No result of it from before the rebase is evidence of a green suite on the pushed tree. Where the
    driver took origin into a repo, or left it out, your dispatch says what of the rebase and its gate
    is still owed there. A red there that the rebase itself moved, such as a moved import or a renamed
    call, is mechanical breakage (rule 3); any other is a finding.

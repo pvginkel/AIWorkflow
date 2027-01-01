@@ -31,21 +31,25 @@ class RunRebaseGate:
         session may commit there. Empty where the plan holds them all."""
         ran = {root: self._only_gates_ran(root)
                for root, _ in self._touched_roots()}
+        without = self._without_the_slice()
         rows = [REBASE_GATE_ROW.format(
-                    root=root, command=self._rebase_gate_command(root, ran),
+                    root=root,
+                    command=self._rebase_gate_command(root, ran, without),
                     tested=self._tested_last(root, ran[root]))
                 for root, _ in delivery_repos._repos(self)]
         return (REBASE_GATE_BLOCK.format(rows="\n".join(rows)) if rows
                 else "")
 
-    def _rebase_gate_command(self, root: Path, ran: dict[Path, list[str]]
-                             ) -> str:
+    def _rebase_gate_command(self, root: Path, ran: dict[Path, list[str]],
+                             without: list[str]) -> str:
         """The command for the repo at `root`, ready but for the head before
         the rebase. Beside it stand the run's other repos that list a component
         whose files `root` holds, each with those of the slice's apps there
         that have one. `ran` is, by its repo, each app that a gate ran and the
         full test run did not (`_only_gates_ran`): it has those of `root` and
-        of the repos beside it."""
+        of the repos beside it. `without` is `_without_the_slice`'s, whole: an
+        app that comes in with the rebase can have its files in any of these
+        repos."""
         beside, by_gate = [], [(root, ran[root])]
         for other, _ in self._touched_roots():
             its = {app_of(name) for name, repo in
@@ -64,7 +68,29 @@ class RunRebaseGate:
             "--before <the head before the rebase>",
             shlex.join([*(["--slice", *mine] if mine else []), *beside, *(
                 word for repo, apps in by_gate if apps
-                for word in ("--gate-ran", str(repo), *apps))]))))
+                for word in ("--gate-ran", str(repo), *apps)), *without]))))
+
+    def _without_the_slice(self) -> list[str]:
+        """What the command tells by where the slice's change is after the
+        rebase: for each repo of the run that it changed, the tree that would
+        stand there now but for that, and the head (`_slices_own`). Where the
+        driver cannot tell, which the log says, the command goes by what is not
+        on origin yet."""
+        out: list[str] = []
+        for root, _ in self._touched_roots():
+            try:
+                own = self._slices_own(root)
+            except (ValueError, Bailout) as e:
+                why = e.details if isinstance(e, Bailout) else str(e)
+                self.log(f"[acceptance] {Path(root).name}: an app that others "
+                         "move a change of the slice's into is named after a "
+                         "rebase of the session's only where the change is not "
+                         "on origin before it, since the driver cannot tell "
+                         f"what the slice changed there: {why}")
+                continue
+            if own:
+                out += ["--without", str(root), *own]
+        return out
 
     def _slices_components(self, root: Path) -> dict[str, int | None]:
         """Each component of the slice's apps in the repo at `root`, with the
