@@ -972,14 +972,16 @@ different apps.
 
 **Change.** A project says by a command which libraries each app uses. After a merge the slice's apps
 run again where it changed a file of theirs or of such a library, and the others are told as not tested
-on the merged tree. A session that rebases and pushes itself goes by the same code
+on the merged tree. What the slice changed counts where it is by then, and not where the slice made it:
+in the slice review's trials others moved a changed file into another app, and that app went out with
+none of its tests run and nobody told. A session that rebases and pushes itself goes by the same code
 ([`run-tail.md`](../../plugins/dev/docs/run-tail.md) § Full test run,
 [`run-delivery.md`](../../plugins/dev/docs/run-delivery.md) § Delivery). **Ruled** on 2026-12-31; the
 words are in [`settled-rulings.md`](../settled-rulings.md).
 
 **What it gives up.** A break that comes from an app which a suite only runs shows in the build of the
-push and not before it. So does a break in an app that only a gate after the full test run had, where a
-session then rebases over a change of it. By the ruling that session tests again the apps of the full
-test run and no other, so it names this one as not tested.
+push and not before it. So does one in an app that the full test run didn't have, where what a session's
+rebase brings in changes it or moves a change of the slice's into it. By the ruling that session tests
+again the apps of the full test run and no other, so it names this one as not tested.
 
 **Readout.** Not yet read. Whole runs of the driver have gone through it on a made-up repository.

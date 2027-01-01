@@ -193,7 +193,8 @@ rides the review's and Acceptance's dispatches as deterministic fact: what is wr
 a gate over what changed. In a repository with several apps it is of whole apps, those that the slice
 changed and those that its plan names, and the others are on its record as left out, never as green.
 Made again for what a merge brought, it is of those apps of the slice's alone that the merge touches,
-where the project says which libraries its apps use. The rest is told as not tested on the merged tree.
+one that others moved a change of the slice's into among them, where the project says which libraries
+its apps use. The rest is told as not tested on the merged tree.
 A red's road is a table (`red_run.py`), with the test-fixer's measurement as its one judgment.
 *Origin:* slice 152 reached the completion consult with a known-red manual build "owed to the doc
 phase"; the consult answered `complete`, the test phase pushed, and CI failed a build the tree could

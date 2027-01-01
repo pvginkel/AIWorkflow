@@ -160,7 +160,7 @@ slice.
   slice took off its own pushes. An event tells the operator which checks the file lost or has
   otherwise since the primary repo's push, and which one an answer retired.
 
-**Origin** (AIWF-319). With `[devlock] take_origin = true`, and in a project that pushes with
+**Origin.** With `[devlock] take_origin = true`, and in a project that pushes with
 `test_phase` off, whose pushes are nobody else's, the driver takes a moved origin into every code
 repo of the run, every phase merged on it, as a fresh phase's start does
 ([run-phase.md](run-phase.md) § The per-phase round, *Fetch*): a rebase, or a merge in a shared
@@ -387,11 +387,14 @@ there.
   Where the project's command gives no answer it names the components of it that are not gated, and
   leaves out an app of which every one is. In a repo whose project says nothing of what its apps use it
   names none, as it names no app that it spares there.
-- **Any other app that holds a change of the slice's on that head** is not gated either, and the command
-  names it the same way: one that others moved the change into, or one that a commit of the session's own
-  changed or added. It goes by where the change is now, as the full test run made again does
-  ([run-tail.md](run-tail.md) § Full test run). Where it can't tell, it names every other app, and why. In
-  a shared checkout it takes what the session pushed of its own before another rebase for others'.
+- **Any other app that holds a change of the slice's on that head** is none of the slice's here either: one
+  that others moved the change into, or one that a commit of the session's own changed or added. What is
+  gated of it, and in which repos the command names it, is as for an app that only a gate ran.
+- **The command finds such an app by where the change is now**, as the full test run made again does
+  ([run-tail.md](run-tail.md) § Full test run). Where it can't tell, it names every other app, and why.
+  Where the driver can't tell what the slice changed in a repo, the dispatch gives nothing of that repo,
+  and the command finds there only a change that wasn't on origin before the rebase. In a shared checkout
+  it takes what the session pushed of its own before another rebase for others'.
 - **None of these is green on what goes out.** The round's hand-back names each app that the command
   gives as not tested so, with the run that tested it last, if any did.
 - A procedure doc may order more after a rebase, and this takes nothing of that back.
@@ -458,7 +461,7 @@ session once, under the role's own timeout, since recording a verdict can mean v
 criterion. Still without one, or with no session to nudge, the run bails `unverified`, and the
 resume runs the round again. This is a check of completeness: a `fail` is a verdict.
 
-**No clean pass stands over a failed criterion** (AIWF-315). PilotApp slice 094's round ruled two
+**No clean pass stands over a failed criterion.** PilotApp slice 094's round ruled two
 `fail`, left them as close-out entries, answered `clean`, and the slice went on. A criterion ruled
 `fail` is a finding, or its verdict is wrong. The driver cannot make the finding itself, since a
 phase needs a Target and an outcome and a criterion names neither. So the session is nudged once,
@@ -488,7 +491,7 @@ a clean round is the operator's and spends none, nor does a phase the driver app
 
 **Mechanical residue is never appended**: comment and formatting fixes with no behaviour change,
 and, where no test reads the words, wording fixes in docs, in a description string a user reads and
-in an example value, all in files the slice's diff touched (the operator's ruling on AIWF-322). The
+in an example value, all in files the slice's diff touched (the operator's ruling). The
 wrap-up fixes what it meets. An acceptance round fixes it only where the session makes the pushes
 itself, since its push carries the commit. Behind a delivery of the driver's such a commit would
 start another, so the residue stays as it is, and is reported only where the words would mislead
@@ -522,7 +525,7 @@ What the pass does, in order:
   removed is cloned again, on the base the run recorded. A repo that is gone otherwise, or a clone or
   checkout that fails, stops the pass (exit 3, `fixes_setup`): nothing is carded, and every mark
   stays on. IntercomServer's pass met the Architecture clone its run's end had removed, carded every
-  entry untried, one in a repo that was there included, and exited 0 (AIWF-278).
+  entry untried, one in a repo that was there included, and exited 0.
 - **They are set up on what is checked out for its work**, as at a run's start
   ([run-loop.md](run-loop.md) § Protocol invariants): before the session, once the branches are cut
   and any landing is picked, and before the test-fixer or the gate works in them, once what origin

@@ -36,18 +36,29 @@ libraries = "python3 scripts/app-libraries.py"
   commit that its results are of, and `state.json`'s `gate_sweep` has it under `kept`. What the slice
   itself changed of it since is run by the gate before the push.
 - **An app that the full test run left out stays out where only origin changed it,** at the later gates
-  and in the fixes pass too. It ran whole there before.
+  and in the fixes pass too. It ran whole there before. One that others alone added since stays out of
+  the run made again as well.
+- **The slice's own change counts where it is by then.** Others can move a file that the slice changed
+  into another app, or list its folder as an app. That app then runs whole, though the full test run
+  didn't have it.
 - **Where the driver can't tell, all runs that ran before,** and the log says why: the command gives no
   answer, or origin's commits can't be told from the slice's.
 
 **An acceptance session that rebases and pushes itself goes by the same rule.** Its dispatch has a
 command for each repository, `rebase_gate.py`, which names what to test again and which of the slice's
 apps are spared. The session still runs the tests itself, and its hand-back names each spared app as not
-tested on what it pushed. An app that the full test run left out, and that the docs or the wrap-up
-changed later, is named the same way: the driver's gate ran it before the rebase, and the session doesn't
-run it whole again. This replaces the scope that AIWF-262 gave that gate (v0.10.116), every component
-whose files the rebase changed, and nothing else of that ruling. Without the key the command names those
-components, and no app as not tested.
+tested on what it pushed.
+
+**Two more kinds of app are named the same way,** and the session doesn't run them whole:
+
+- one that the full test run didn't have and a gate of the driver's ran later, since the docs, the
+  wrap-up or a later phase changed or added it. That gate ran before the rebase;
+- any other that holds a change of the slice's on what is pushed: others moved the change into it, or a
+  commit of the session's own changed or added the app.
+
+This replaces the scope that AIWF-262 gave that gate (v0.10.116), every component whose files the rebase
+changed, and nothing else of that ruling. Without the key the command names those components, and no app
+as not tested.
 
 **A run that is under way goes by the new rule** once its project has the key. In one that began before
 0.11.2 the driver spares no app.

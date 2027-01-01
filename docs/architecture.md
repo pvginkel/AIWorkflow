@@ -134,7 +134,7 @@ else: its methods are those of the classes it inherits, each in a module of its 
 - `run_sweep.py` — the full test run and its record
 - `run_sweep_apps.py` — which apps it is of, in a repo with several
 - `run_sweep_merge.py` — which of them origin's commits have it run again, where the project says what
-  its apps use, and which stay as an earlier run had them
+  its apps use, which stay as an earlier run had them, and which hold the slice's change by now
 - `run_left_out.py` — an app it left out, at the gates after it: whether it still is, and that nothing
   takes it for green
 - `run_sweep_owed.py` — whether it has to be made, or made again, where and why

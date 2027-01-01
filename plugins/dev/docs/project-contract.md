@@ -539,9 +539,10 @@ wherever they sit, beside the components that hold them, and leaves the root cat
 [several apps](#several-apps-in-one-repository-optional), names a command that prints which libraries
 each app uses. By its answer the plugin tells which apps a change touches: each that has a file of it,
 and each that uses a library that has one. After a merge the full test run is then made again for those
-apps of the slice's alone, and the others are named as not tested on the merged tree
-([run-tail.md](run-tail.md) § Full test run). An acceptance session that rebases and pushes itself tests
-the same ones ([run-delivery.md](run-delivery.md) § Delivery, *Where the acceptance session delivers*).
+apps of the slice's, and the rest of the slice's are named as not tested on the merged tree. An app that
+the run before didn't have runs too where a change of the slice's is in it by now
+([run-tail.md](run-tail.md) § Full test run). An acceptance session that rebases and pushes itself goes by
+the same answer ([run-delivery.md](run-delivery.md) § Delivery, *Where the acceptance session delivers*).
 With no such key the plugin knows of no app that uses another's files. The driver then tests every app of
 the slice's again, with each that the merge changed, and the session each component that it changed.
 
