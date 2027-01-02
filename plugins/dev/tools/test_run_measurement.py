@@ -569,7 +569,7 @@ def test_a_project_that_reads_neither_variable_is_measured_as_before():
         outputs, m = outputs_of(r), measurement(slice_dir)
         m.pop("fixer")
         assert m == {
-            "round": 1, "red": [cmd], "reruns": {},
+            "round": 1, "tree": None, "red": [cmd], "reruns": {},
             "full_runs": {cmd: "the gate's run left no DEV_FAILED_TESTS list"},
             "regate": {cmd: "red"}, "base": {cmd: "green"},
             "passed": False, "base_sha": "base123", "copied": [],

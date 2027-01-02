@@ -204,7 +204,7 @@ green.
 # `{copied}` is GATE_COPIED_LINE over the measurement's `copied`, empty where
 # nothing was copied or the round has no measurement recording it.
 EXECUTOR_GATE_FIX_PROMPT = """\
-The gate for phase P{phase_id} of slice {slice_name} is red (branch
+The gate for phase P{phase_id} of slice {slice_name} went red (branch
 {branch}). This is gate-fix round {round} of {cap}: a gate still red after
 round {cap} stops the run. The plan: {plan_path}, digested below.
 
@@ -220,13 +220,23 @@ landed changed, then write your verdict, with its handover, to {verdict_path}.
 {pointers}"""
 
 # EXECUTOR_GATE_FIX_PROMPT's `{measurement}`: the measurement's sentences
-# (`measurement_text`).
+# (`measurement_told`).
 GATE_MEASUREMENT_LINE = "The driver's measurement: {text}\n"
 
 # EXECUTOR_GATE_FIX_PROMPT's `{fixer}`: what the test-fixer handed back, which
 # took the red first.
 GATE_FIXER_LINE = ("The test-fixer took this red first and handed it back as "
                    "issues: {summary}. Its verdict is {verdict}.\n")
+
+# What both gate-fix prompts' measurement ends on where the run was stopped
+# before the red was fixed, and the gate of the resume is green on the tree that
+# was measured (`measurement_told`, AIWF-448). `{log}` is that gate's output.
+GATE_RESUMED_LINE = (" The run was then stopped before this red was fixed. As it "
+                     "was resumed, the gate came to GREEN on the same tree "
+                     "(its output: {log}): the red comes and goes there, a "
+                     "flake that was found, and the phase does not merge "
+                     "before it is dealt with. That green is no fix: take the "
+                     "red as it was measured.")
 
 # The gate-fix prompts' line naming what the red gate's suites left in their
 # `test-results/` (AIWF-238), copied by the driver before anything ran them
@@ -252,11 +262,12 @@ RERUN_LIST_LINE = """
 # it takes the red the driver measured (`_measure_red`), the phase's own
 # section and the code-writer's handovers (`handover_text`), so that a test
 # the phase's change broke on purpose is told from one it broke by mistake.
-# `{measurement}` is the measurement's sentences, `{listing}` RERUN_LIST_LINE
-# over the round's own runs of a list, `{phase_text}` the phase's section and
-# `{handover}` the handovers, both indented under their bullet,
-# and `{secrets}` the Secret and never-print paragraphs where the phase's
-# diff calls for them (`_review_secrets`), indented the same way.
+# `{measurement}` is the measurement's sentences (`measurement_told`),
+# `{listing}` RERUN_LIST_LINE over the round's own runs of a list,
+# `{phase_text}` the phase's section and `{handover}` the handovers, both
+# indented under their bullet, and `{secrets}` the Secret and never-print
+# paragraphs where the phase's diff calls for them (`_review_secrets`),
+# indented the same way.
 # `{services}` is the executor round's services hint (`_unrun_services_hint`)
 # as a bullet of its own, empty where the tree declares none the pod lacks, and
 # `{copied}` GATE_COPIED_LINE over the measurement's `copied` the same way,
@@ -264,7 +275,7 @@ RERUN_LIST_LINE = """
 # `{before}`, the phase's work or, in a red phase, the slice (`_red_base`).
 # The rules it cites are the test-fixer's own.
 GATE_FIXER_PROMPT = """\
-The gate for phase P{phase_id} of slice {slice_name} is red, and you take
+The gate for phase P{phase_id} of slice {slice_name} went red, and you take
 it first (branch {branch}{where}). This is gate-fix round {round} of {cap}:
 a gate still red after round {cap} stops the run. The plan: {plan_path}.
 

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The road of a red phase gate until it is green: each gate-fix round, capped, with its
 measurement (run_measurement.py), its test-fixer (run_gate_fixer.py) and the code-writer's
-fix round; and the entries in the close-out report of a red that is older than the phase
-and of one that blocked the test-fixer and then passed.
+fix round; a red that was measured before a stop, and is green once the run is resumed; and the
+entries in the close-out report of a red that is older than the phase and of one that blocked
+the test-fixer and then passed.
 
 One of the classes `RunLoop` is made of (run_loop.py), which reaches the loop's state
 and its other parts through `self`.
@@ -17,10 +18,10 @@ import red_run
 from close_out_store import find_by_headline
 from close_out_text import _join
 from driver_config import GATE_FIX_CAP
-from gate_commands import ResolvedTarget, _ticked, gate_cmd_key
+from gate_commands import ResolvedTarget, _ticked, gate_cmd_key, gate_entry_cmds
 from loop_errors import Bailout
 from plan_phases import Phase
-from red_measurement import FLAKE_LABELS
+from red_measurement import FLAKE_LABELS, measurement_told, placed_older
 from run_prompts import EXECUTOR_GATE_FIX_PROMPT, GATE_MEASUREMENT_LINE
 
 
@@ -55,41 +56,33 @@ class RunRedGate:
         the round before may have rebased the branch onto a moved base.
 
         A resume at stage `gate` re-runs the gate before anything else, so a
-        round a crash interrupted arrives here again, its number banked
-        before the crash: re-banking it would spend the cap twice. An
-        executor round is reattached (`_reattach_round`); a round that died
-        in its measurement or its fixer — `gate_fix_open` still names it —
-        is measured again and its fixer dispatched afresh, a fixer's
-        session never reattached (`_drop_fixer_reattach`). What came into
-        the tree while the gate ran is put aside before either session
-        (`over_a_stop.in_a_gate`)."""
+        round that a stop interrupted arrives here again, its number banked
+        before the stop: re-banking it would spend the cap twice. Red
+        (`_red_to_fix`), an executor round is reattached
+        (`_reattach_round`); a round that died in its measurement or its
+        fixer — `gate_fix_open` still names it — is measured again and its
+        fixer dispatched afresh, a fixer's session never reattached
+        (`_drop_fixer_reattach`). Green, the round goes on all the same where
+        its red was measured as the phase's own on this very tree
+        (`_red_over_a_stop`, AIWF-448). What came into the tree while the gate
+        ran is put aside before either session (`over_a_stop.in_a_gate`)."""
         while True:
             merge_base = self._merge_base(phase.id, target.git_root, base,
                                           branch)
             with over_a_stop.gate(self, target.work_root) as stood:
                 passed, gate_log = self._phase_gate(phase.id, ps, outputs,
                                                     target, merge_base)
-                if passed:
+                red = (self._red_over_a_stop(
+                           phase.id, ps, target, stood["tree"], gate_log)
+                       if passed else
+                       self._red_to_fix(
+                           phase.id, ps, outputs, target, merge_base,
+                           stood["tree"], gate_log))
+                if red is None:
                     if ps.pop("gate_fix_open", None) is not None:
                         self._save_state()
                     return
-                r, writer, reopened = self._bank_gate_fix(phase.id, ps,
-                                                          gate_log)
-                if writer:
-                    m = self._measurement_of(ps, r)
-                else:
-                    if reopened:
-                        self.log(f"[P{phase.id}] gate-fix round {r} died before "
-                                 "its fix — measured again, its test-fixer "
-                                 "dispatched afresh")
-                    m = self._measure_red(
-                        phase.id, ps, outputs, target,
-                        self._red_base(phase.id, target, merge_base), r, gate_log)
-                    if m["older"]:
-                        ps.pop("gate_fix_open", None)
-                        self._save_state()
-                        self._report_older_red(phase.id, target, m)
-                        return
+                r, m, writer = red
                 over_a_stop.in_a_gate(self, target.work_root, stood)
             if not writer:
                 fixed = self._fix_red_gate(phase, ps, outputs, target,
@@ -102,6 +95,89 @@ class RunRedGate:
                 phase.id, ps, target, merge_base, branch, where, r, m,
                 gate_log), "gate-fix")
             self._after_session_plan_check()
+
+    def _red_to_fix(self, phase_id: str, ps: dict, outputs: Path,
+                    target: ResolvedTarget, merge_base: str, tree: str | None,
+                    gate_log: Path | None
+                    ) -> tuple[int, dict | None, bool] | None:
+        """A red gate's round: (its number, its measurement, whether its
+        code-writer is next, whose round a stop cut short), None where the red
+        is older than the phase and the re-gate green. Its entry is written
+        while the round is open, so that a stop in between leaves it to the
+        resume."""
+        r, writer, reopened = self._bank_gate_fix(phase_id, ps, gate_log)
+        if writer:
+            return r, self._measurement_of(ps, r), True
+        if reopened:
+            self.log(f"[P{phase_id}] gate-fix round {r} died before its fix — "
+                     "measured again, its test-fixer dispatched afresh")
+        m = self._measure_red(
+            phase_id, ps, outputs, target,
+            self._red_base(phase_id, target, merge_base), r, tree, gate_log)
+        if m["older"]:
+            self._report_older_red(phase_id, target, m)
+            return None
+        return r, m, False
+
+    def _red_over_a_stop(self, phase_id: str, ps: dict,
+                         target: ResolvedTarget, tree: str | None,
+                         gate_log: Path | None
+                         ) -> tuple[int, dict, bool] | None:
+        """What a green gate leaves of the gate-fix round that a stop
+        interrupted, as `_red_to_fix` has it; None where the gate is the
+        phase's, as it is where no round is open.
+
+        A red that was measured as the phase's own, on the tree this gate
+        began on, is a flake that was found (AIWF-448): whoever was next in
+        the round still gets it, told that the gate has passed since, and the
+        round keeps its number. The new test of PilotApp slice 115 failed in 1
+        of 5 runs. Its run was halted just before the test-fixer, the resume's
+        gate passed, and the slice went out with the test in it. One that
+        nothing placed is the test-fixer's too, as without a stop.
+
+        A red that was measured as older than the phase gets its entry. Where
+        the re-gate was green before the stop, that is owed on any tree; where
+        it was red, this gate is the green that was missing, on that tree
+        alone.
+
+        Nothing is taken up from a round with no measurement on record, or
+        from one of another tree or with none (an older plugin's); where
+        none of its red commands ran green here, as under a waiver that the
+        operator gave since; nor behind a `blocked`, which the fixer has
+        answered."""
+        r = ps["gate_fix_rounds"]
+        if not r or (ps.get("gate_fix_open") != r and self._reattach_round(
+                "code-writer", phase_id) is None):
+            return None
+        m = self._measurement_of(ps, r)
+        if m and m.get("older"):
+            self._report_older_red(phase_id, target, m)
+            return None
+        now = {cmd: o for p in self._gate_projects(ps)
+               for cmd, o in gate_entry_cmds(p)}
+        if not m or not gate_log or not tree or m.get("tree") != tree or (
+                now and "green" not in map(now.get, m["red"])):
+            self.log(f"[P{phase_id}] gate-fix round {r} was open as the run "
+                     "stopped, and the gate is green: no red measured on this "
+                     "tree is left of it")
+            return None
+        handed = (m.get("fixer") or {}).get("as")
+        if handed in ("clean", "blocked"):
+            return None
+        m["logs"]["resumed"] = str(gate_log)
+        if placed_older(m):
+            self._save_state()
+            self._report_older_red(phase_id, target, m)
+            return None
+        writer = handed == "issues"
+        if writer:
+            ps.pop("gate_fix_open", None)
+        self._save_state()
+        self.log(f"[P{phase_id}] the gate is green on the tree that gate-fix "
+                 f"round {r} measured red on {_ticked(m['red'])} before the "
+                 "stop: a flake that was found, and the round goes on with the "
+                 + ("code-writer" if writer else "test-fixer"))
+        return r, m, writer
 
     def _bank_gate_fix(self, phase_id: str, ps: dict,
                        gate_log: Path | None) -> tuple[int, bool, bool]:
@@ -164,7 +240,7 @@ class RunRedGate:
         red_cmds = (_ticked(m["red"]) if m
                     else self._red_cmds(ps, target))
         red_log = (m["logs"].get("gate") if m else None) or gate_log
-        measurement = (GATE_MEASUREMENT_LINE.format(text=m["text"])
+        measurement = (GATE_MEASUREMENT_LINE.format(text=measurement_told(m))
                        if m and m.get("text") else "")
         fixer_line = self._fixer_line(m)
         copied = self._copied_line(m)
@@ -189,11 +265,15 @@ class RunRedGate:
         harness's or a defect with a card, and the suite runs here all the
         same. PilotApp slice 080's P10 stopped for an hour on one.
 
-        The measurement's re-gate is the answer where the whole gate was in
-        it. Failing tests that passed alone are no green of the gate, so it
-        runs once more, its red commands alone; one of them red again alone,
-        or in the re-gate, reproduced, and nothing runs. The log of that run
-        is the measurement's `passes`."""
+        A green that a resume's gate came to on that tree is the answer
+        whatever was red before it (`_red_over_a_stop`). Else the
+        measurement's re-gate is, where the whole gate was in it. Failing
+        tests that passed alone are no green of the gate, so it runs once
+        more, its red commands alone; one of them red again alone, or in the
+        re-gate, reproduced, and nothing runs. The log of that run is the
+        measurement's `passes`."""
+        if m["logs"].get("resumed"):
+            return True
         if "red" in m["regate"].values() or any(
                 test["tree"] == "red" for run in m["reruns"].values()
                 for test in run["tests"]):
@@ -241,7 +321,8 @@ class RunRedGate:
                 f"The test-fixer answered `blocked`: {m['fixer']['summary']}",
                 f"- the gate's run: {logs.get('gate') or '(no log)'}\n"
                 "- its green run: "
-                f"{logs.get('passes') or logs.get('regate') or '(no log)'}"],
+                + (logs.get("resumed") or logs.get("passes")
+                   or logs.get("regate") or "(no log)")],
             consequence="the same red can come back at any gate, the full "
                         "test run's or CI's, until what blocked the "
                         "test-fixer is put right. The phase went on past it, "
@@ -255,8 +336,10 @@ class RunRedGate:
         one per suite, in `red_run.report_noted`'s shape: a defect of the suite,
         labelled FLAKE_LABELS so the fix table closes it, its `card:`
         proposal making it a card request instead. It names the failing tests
-        where the measurement ran them alone. Entered once: a phase that
-        meets the same red again says so in the log alone."""
+        where the measurement ran them alone. The green on the phase's tree
+        is the re-gate's, or where that was red a resume's gate's
+        (`_red_over_a_stop`). Entered once: a phase that meets the same red
+        again says so in the log alone."""
         repo = Path(target.git_root).name
         suites: dict[str, list[str]] = {}
         for cmd in m["red"]:
@@ -264,12 +347,8 @@ class RunRedGate:
             suites.setdefault(f"{repo}/{component}" if component else repo,
                               []).append(cmd)
         r, sha = m["round"], m["base_sha"]
-        logs, reruns = m.get("logs") or {}, m.get("reruns") or {}
         _, base = self._base_names(phase_id)
-        named = (f"{base} {sha}, the commit before the phase's work,"
-                 if base == "the merge base" else f"{base}, {sha},")
         for suite, cmds in suites.items():
-            one = len(cmds) == 1
             headline = (f"{suite}'s tests went red on P{phase_id}'s gate and "
                         f"on {base} alike, and green on its re-gate")
             if find_by_headline(self.slice_dir, "defect", headline):
@@ -277,32 +356,10 @@ class RunRedGate:
                          f"{suite}'s red is older than the phase — no second "
                          "entry")
                 continue
-            tests = [t["test"] for c in cmds
-                     for t in (reruns.get(c) or {}).get("tests") or ()]
-            if tests:
-                lone = len(tests) == 1
-                ran = (f"{'Its' if one else 'Their'} failing "
-                       f"{'test was' if lone else 'tests were'} "
-                       f"{_ticked(tests)}. The driver ran "
-                       f"{'it' if lone else 'them'} alone on {named} where "
-                       f"{'it' if lone else 'each'} went red too: the red is "
-                       "older than the phase. The whole gate then went green "
-                       "again on the phase's tree.")
-            else:
-                ran = (f"The driver ran {'it' if one else 'them'} again on "
-                       f"the same tree, where {'it' if one else 'they'} went "
-                       f"green, and once on {named} where "
-                       f"{'it' if one else 'they'} went red too: the red is "
-                       "older than the phase.")
-            base_log = logs.get("base") or logs.get("rerun_base")
-            body = (f"P{phase_id}'s gate went red on {_ticked(cmds)} in "
-                    f"{repo}, in gate-fix round {r}. {ran} No test-fixer ran, "
-                    "and the phase went on, its re-gate green.\n\n"
-                    f"- the gate's run: {logs.get('gate') or '(no log)'}\n"
-                    f"- its re-gate: {logs.get('regate') or '(no log)'}\n"
-                    f"- {base}'s run: {base_log or '(no log)'}")
             self._report(
-                "defect", headline, body,
+                "defect", headline,
+                f"P{phase_id}'s gate went red on {_ticked(cmds)} in {repo}, "
+                f"in gate-fix round {r}. {_older_red_said(m, cmds, base)}",
                 consequence="the suite can go red at random — in a phase "
                             "gate, a full test run or CI — until those tests are "
                             "deterministic; this phase went on past it, its "
@@ -311,5 +368,43 @@ class RunRedGate:
                            f"{r}",
                 proposal=f"card: make the tests of {suite} deterministic — "
                          f"red on {base} {sha[:12]} as on "
-                         f"P{phase_id}'s tree, from the three runs above",
+                         f"P{phase_id}'s tree, from the runs above",
                 labels={**FLAKE_LABELS, "repo": repo})
+
+
+def _older_red_said(m: dict, cmds: list[str], base: str) -> str:
+    """How the measurement `m` came to place the red of `cmds`, a suite's,
+    before the phase: what ran on `base` and on the tree, and each log."""
+    logs, reruns = m.get("logs") or {}, m.get("reruns") or {}
+    resumed, sha = logs.get("resumed"), m["base_sha"]
+    named = (f"{base} {sha}, the commit before the phase's work,"
+             if base == "the merge base" else f"{base}, {sha},")
+    it, they = ("it", "it") if len(cmds) == 1 else ("them", "they")
+    tests = [t["test"] for c in cmds
+             for t in (reruns.get(c) or {}).get("tests") or ()]
+    green = ("The re-gate on the phase's tree was red, and the gate went green "
+             "there as the run was resumed after a stop." if resumed else
+             "The whole gate then went green again on the phase's tree.")
+    if tests:
+        lone = len(tests) == 1
+        ran = (f"{'Its' if len(cmds) == 1 else 'Their'} failing "
+               f"{'test was' if lone else 'tests were'} {_ticked(tests)}. The "
+               f"driver ran {'it' if lone else 'them'} alone on {named} where "
+               f"{'it' if lone else 'each'} went red too: the red is older "
+               f"than the phase. {green}")
+    elif resumed:
+        ran = (f"The driver ran {it} on {named} where {they} went red too: "
+               f"the red is older than the phase. {green}")
+    else:
+        ran = (f"The driver ran {it} again on the same tree, where {they} "
+               f"went green, and once on {named} where {they} went red too: "
+               "the red is older than the phase.")
+    fixer = ("The test-fixer had handed it back" if m.get("fixer")
+             else "No test-fixer ran")
+    runs = {"the gate's run": logs.get("gate"),
+            "its re-gate": logs.get("regate"),
+            **({"its re-gate on the resume": resumed} if resumed else {}),
+            f"{base}'s run": logs.get("base") or logs.get("rerun_base")}
+    return (f"{ran} {fixer}, and the phase went on, its re-gate green.\n\n"
+            + "\n".join(f"- {run}: {log or '(no log)'}"
+                        for run, log in runs.items()))

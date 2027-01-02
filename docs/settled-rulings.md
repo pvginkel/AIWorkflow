@@ -151,6 +151,14 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   it left off." So no origin is taken before that run goes on, which would cost what ran. The ground: a
   pause of PilotApp's slice 089 fell just before such a run, of 20 minutes to 2.5 hours, which was then
   interrupted by hand and left test databases behind.
+- **A red that was measured as the phase's own stays one, though the gate is green on the resume**
+  (2027-01-01): "where a resumed run's gate is green on the same tree on which the driver had measured a
+  red as the phase's own, that red counts as a flake that was found, and the test-fixer gets it, with what
+  was measured, before the phase is merged. Where the red was measured as older than the phase, it gets the
+  close-out entry it gets today." The ground: a halt fell between the two on PilotApp's slice 115, which
+  went out with a new test that failed in 1 of 5 runs, and mending that took a card, a session and a build
+  of its own. A flake that only ever passed is still an accepted risk, by the ruling on a test-result
+  cache below.
 - **Cross-session messaging in headless sessions is kc's switch**, off by default
   (`crossSessionInbound: refuse` + deny `ListAgents` only; `SendMessage` kept for a session's own
   sub-agents). The plugin passes nothing — no agent-frontmatter `disallowedTools`, no kc

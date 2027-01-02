@@ -182,7 +182,7 @@ class RunReattach:
         reattached: the resume is one at stage `gate` (`_gate_until_green`),
         which sets the tree's uncommitted work aside and resets it, gates
         again first, and dispatches the round's fixer afresh where the red
-        stands."""
+        stands, or was measured as the phase's own on the same tree."""
         r = self._reattach
         if r and r.get("role") == "test-fixer" and r.get("phase") == phase_id:
             self.log(f"[P{phase_id}] the interrupted test-fixer (gate-fix "

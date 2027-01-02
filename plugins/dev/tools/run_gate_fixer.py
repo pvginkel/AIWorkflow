@@ -17,7 +17,7 @@ from gate_commands import ResolvedTarget, _ticked
 from loop_basics import _clip
 from loop_errors import Bailout
 from plan_phases import Phase, phase_section_text
-from red_measurement import rerun_list_line
+from red_measurement import measurement_told, rerun_list_line
 from role_verdicts import handover_text
 from run_prompts import GATE_COPIED_LINE, GATE_FIXER_LINE, GATE_FIXER_PROMPT
 
@@ -61,7 +61,7 @@ class RunGateFixer:
             where=where, plan_path=self.plan_path,
             red_cmds=_ticked(m["red"]),
             gate_log=m["logs"].get("gate") or "(no log)",
-            measurement=m["text"],
+            measurement=measurement_told(m),
             listing=rerun_list_line(m.get("lists") or {}, target.gate_cwd),
             phase_text=textwrap.indent(section, "  "),
             handover=textwrap.indent(handover_text(ps.get("handovers")),

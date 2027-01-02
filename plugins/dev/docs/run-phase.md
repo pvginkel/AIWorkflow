@@ -304,18 +304,32 @@ review, not a cost. Then:
   executor round; an `issues` is the round's executor fix round, which reads the measurement and the
   fixer's summary; a `blocked` bails `blocked` with its summary, but on a red its gate passes
   (below). The fixer belongs to the gate: it is no step of Pilot's of its own, and only the executor
-  round, at its own code step, gets a why. A crash in the measurement or the fixer is resumed by
-  gating again and measuring afresh (`gate_fix_open`): a fixer's session is never reattached, and
-  what it left uncommitted is set aside under its own name.
+  round, at its own code step, gets a why. A stop in the measurement or the fixer is resumed by
+  gating again and, on a red, measuring afresh (`gate_fix_open`): a fixer's session is never
+  reattached, and what it left uncommitted is set aside under its own name.
+
+  **A green gate on the resume does not settle a red that was measured before the stop** (the
+  operator's ruling on AIWF-448). Where that gate began on the `tree` which the round measured, the red
+  is a flake that was found, and the round goes on under its own number with whoever was next: the
+  test-fixer, or the writer whose round it had handed the red to. Both are told what was measured and
+  that the gate has passed since. So it is with a red that nothing placed, which is the test-fixer's
+  without a stop too. A red that was measured as older than the phase gets its close-out entry instead,
+  also where its re-gate was red: the resume's gate is then the green that was missing. An entry that
+  the stop kept from being written is written on any tree. Otherwise the green gate is the phase's:
+  after the tree changed, a rebase onto a moved base included; where the round has no measurement on
+  record; and where none of the red commands ran green, as under a gate that the operator has waived
+  since. PilotApp slice 115's new test failed in 1 of 5 runs. Pilot's halt stopped the run just before
+  the test-fixer, the gate passed on the resume, and the slice went out with the test as it was.
 
   **A `blocked` on a red the gate passes stops nothing** (the operator's ruling on AIWF-335). What
   blocks a fixer there lies outside what the slice may change, a port of the test harness's or a defect
   that has its card, and the suite runs here all the same: PilotApp slice 080's P10 stopped for an hour
-  on one. The measurement's re-gate is that pass, where it ran the red whole. Where the failing tests
+  on one. The measurement's re-gate is that pass, where it ran the red whole, and so is the gate of a
+  resume that passed on that tree, whatever was red before it. Where the failing tests
   ran alone and none was red on the tree again, the gate runs once more, its red commands alone, since a
   pass of theirs is no green of the gate. Green, it is the phase's gate, and the phase goes on with an
-  event in the close-out report: the red, what the fixer said and the logs. Red again in any of these,
-  the run bails.
+  event in the close-out report: the red, what the fixer said and the logs. Red again in the
+  re-gate, alone or in that last run, the run bails.
 
   **A green the driver ran is not run again on the same tree.** Every gate the driver runs, a
   phase's, the full test run and those after it, records each `kc project` command that went green

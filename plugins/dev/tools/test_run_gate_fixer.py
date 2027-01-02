@@ -86,7 +86,7 @@ def test_a_red_the_fixer_fixes_is_gated_again_and_spends_no_writer_round():
         assert not (state.get("why_next") or {})
         prompt = flat(fixer_prompt(r))
         assert prompt.startswith(
-            "The gate for phase P1 of slice 074_test_slice is red, and you "
+            "The gate for phase P1 of slice 074_test_slice went red, and you "
             "take it first (branch phase/074-P1).")
         assert (f"`{cmd}` went red in 2 of 2 runs on the tree (the gate and "
                 "its re-gate) and green on the merge base base123: the "

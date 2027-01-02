@@ -14,7 +14,7 @@ from failed_tests import (
     RERUN_TESTS_ENV,
 )
 from gate_commands import GATE_OUTCOME_LABELS, _ticked, is_test_cmd
-from run_prompts import GATE_COPIED_LINE, RERUN_LIST_LINE
+from run_prompts import GATE_COPIED_LINE, GATE_RESUMED_LINE, RERUN_LIST_LINE
 from sweep_prompts import SWEEP_MEASURED, SWEEP_MEASUREMENT_LINE, SWEEP_NOT_PLACED, SWEEP_SUITE_ONLY
 
 # A red sweep `test` row's mark from its one re-run, by the re-run's outcome:
@@ -390,6 +390,25 @@ def measurement_text(red: list[str], regate: dict, base: dict,
     if where:
         sentences.append(f"Their output: {', '.join(where)}.")
     return " ".join(sentences)
+
+
+def measurement_told(m: dict) -> str:
+    """The measurement `m` of a phase gate's red as either gate-fix dispatch
+    says it: its `text`, and where the gate of a resume has passed on the tree
+    it measured, that too."""
+    resumed = m["logs"].get("resumed")
+    return m["text"] + (GATE_RESUMED_LINE.format(log=resumed) if resumed
+                        else "")
+
+
+def placed_older(m: dict) -> bool:
+    """Whether the measurement `m` of a phase gate's red places every red
+    command before the phase, whatever the re-gate came to: on its failing
+    tests alone, or by a whole run on the base that is red on the same tests.
+    An `unread` red there is none: only a green re-gate has it taken as
+    older."""
+    return all((m["reruns"].get(cmd) or {}).get("placed") == "older"
+               or m["base"].get(cmd) == "red" for cmd in m["red"])
 
 
 # Where the runs of a failing test alone, on the tree and on the tree its suite

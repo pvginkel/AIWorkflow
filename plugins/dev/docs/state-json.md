@@ -418,7 +418,8 @@ run's record.
 - `status`, `pending`, `in_progress` or `merged`; `stage`, `executor`, `gate`, `merging` or null; `branch`;
   `target`; and `worktree`, a shared target's, until the merge removes it.
 - `executor_rounds`, `gate_fix_rounds` and `gate_runs`, and `gate_fix_open`, a banked gate-fix round whose
-  measurement or fixer has not finished, so that a resume redoes it without banking another.
+  measurement, fixer or close-out entry has not finished, so that a resume takes it up without banking
+  another.
 - `gate_green_commit` and `gate_green_log`, the gate's evidence; and `gate_tree`, the tree the last gate
   began on, where it was the same at its end, which the re-gate takes the greens of.
 - `gate_cmd`: the Target's own test command, or on a spec-repo phase the repo's own, the spec check's where
@@ -470,8 +471,10 @@ run's record.
 What the driver ran again to say whose a red is ([run-phase.md](run-phase.md) § The per-phase round). **A
 phase gate's** has
 
-- its gate-fix `round`, the `red` commands, `base_sha`, whether the red is `older` than the phase, and the
-  `text` the test-fixer and the writer read;
+- its gate-fix `round`, the `tree` that the red gate began on, by which a resume tells whether its own gate
+  ran on the same one, null where git cannot say and absent before 0.11.8, and no green gate takes such a
+  red up; the `red` commands, `base_sha`, whether the red is `older` than the phase, its re-gate green, and
+  the `text` the test-fixer and the writer read;
 - `reruns`, per command measured on its failing tests alone where its red is `placed`, `older`, `phase` or
   `suite_only`, and `tests`, each `test`, `red` or `green` on the `tree` and on the `base`, and its own
   `placed`; and `lists`, the file of failing tests of each command whose run of it on the tree measured;
@@ -479,7 +482,8 @@ phase gate's** has
   tree and on the merge base of each command that ran whole again there; and `passed`, whether the `regate`
   was the whole gate, green;
 - the `logs` of the `gate`, the `regate`, the `base`, the failing tests alone, `rerun_tree` and
-  `rerun_base`, and the gate's run after a `blocked` test-fixer, `passes`; and `copied`, the `test-results/`
+  `rerun_base`, the gate of a resume that passed on that `tree`, `resumed`, and the gate's run after a
+  `blocked` test-fixer, `passes`; and `copied`, the `test-results/`
   copies of the red gate and of the runs on the tree;
 - `fixer`, the round's test-fixer: its `verdict` file, `outcome` as answered and `as` the driver took it,
   `summary`, `head_before` and how many commits it had `taken_back`.

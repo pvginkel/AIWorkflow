@@ -61,14 +61,14 @@ class RunMeasurement:
 
     def _measure_red(self, phase_id: str, ps: dict, outputs: Path,
                      target: ResolvedTarget, merge_base: str, r: int,
-                     gate_log: Path | None) -> dict:
-        """Gate-fix round `r`'s measurement of the red gate just run, before
-        any fixer. Each red test command that listed its failing tests is
-        measured on those alone, on the tree and on the merge base
-        (`_measure_failing`, AIWF-314). Every other red command is measured
-        by full runs: the gate again on the same tree, which takes every
-        command that did not go red from that gate and so runs the red ones
-        alone (`_run_gate`'s `rerun`), then each red `kc project` command
+                     tree: str | None, gate_log: Path | None) -> dict:
+        """Gate-fix round `r`'s measurement of the red gate just run, which
+        began on `tree`, before any fixer. Each red test command that listed
+        its failing tests is measured on those alone, on the tree and on the
+        merge base (`_measure_failing`, AIWF-314). Every other red command is
+        measured by full runs: the gate again on the same tree, which takes
+        every command that did not go red from that gate and so runs the red
+        ones alone (`_run_gate`'s `rerun`), then each red `kc project` command
         once on the merge base, in a worktree of its own that leaves the
         phase's tree as it was (`_base_run`). A full run of a gate that ran a
         selection is that selection again, by the red gate's own two files.
@@ -88,8 +88,10 @@ class RunMeasurement:
         placement. A re-gate green where the base was green is still the
         phase's red: a red that passes once more is no measurement.
 
-        Recorded in the phase's `measurements` — `round`, `red`, `reruns`
-        (each command measured on its failing tests, `_measure_failing`),
+        Recorded in the phase's `measurements` — `round`, `tree`, by which a
+        resume knows a green of its gate for one on the same tree
+        (`_red_over_a_stop`), `red`, `reruns` (each command measured on its
+        failing tests, `_measure_failing`),
         `lists` (the list of each command whose run on it alone on the tree
         measured, the ones the base then failed among them; absent where
         there is none), `full_runs` (why each command not in `reruns` was
@@ -132,7 +134,7 @@ class RunMeasurement:
         if full:
             started, t0 = loop_basics._now_iso(), time.monotonic()
             ran = (rerun["projects"], self._gate_projects(ps))
-            tree = {cmd: tree_run(
+            runs = {cmd: tree_run(
                         cmd, (gate_log, regate_log),
                         [[c for p in projects if p.get("cmd") == cmd
                           for c in p.get("test_counts") or ()]
@@ -141,14 +143,14 @@ class RunMeasurement:
             with self._gate_clock(phase_id):
                 base = self._base_run(phase_id, target, merge_base,
                                       list(full), base_log,
-                                      selection=rerun["selection"], tree=tree)
+                                      selection=rerun["selection"], tree=runs)
         if base:
             self._keep_measured(phase_id, "merge-base", r, started, t0, base,
                                 base_log, base_sha=merge_base)
         logs = {"gate": str(gate_log) if gate_log else None,
                 "regate": str(regate_log) if regate_log else None,
                 "base": str(base_log) if base else None, **rerun_logs}
-        m = {"round": r, "red": red, "reruns": reruns,
+        m = {"round": r, "tree": tree, "red": red, "reruns": reruns,
              **({"lists": lists} if lists else {}), "full_runs": full,
              "regate": regate, "base": base, "passed": passed,
              "base_sha": merge_base, "logs": logs, "copied": copied,

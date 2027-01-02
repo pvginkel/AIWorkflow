@@ -325,8 +325,9 @@ lets the resume **reattach**.
   send runs rather than reading it after, because a send that hangs once the turn has ended never returns
   (slice 222's test agent). The same read logs the id and the transcript path.
 - **Never reattached** are a session that timed out, whose record is cleared as the timeout fires, since a
-  stuck agent is a problem to surface, not to continue; a phase gate's test-fixer, whose round is measured
-  and dispatched afresh; and the wrap-up, in either of its dispatches, whose stage starts over unless its
+  stuck agent is a problem to surface, not to continue; a phase gate's test-fixer, whose gate runs
+  again first, and who is then dispatched afresh ([run-phase.md](run-phase.md) § The per-phase round); and
+  the wrap-up, in either of its dispatches, whose stage starts over unless its
   gates were green already.
 
 **A valid verdict on disk counts, whatever ended the session**, since it is the last step of every role's

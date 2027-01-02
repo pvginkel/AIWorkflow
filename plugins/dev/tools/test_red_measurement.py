@@ -60,6 +60,34 @@ def test_the_measurement_names_the_selection_over_a_red_test_alone():
     assert "selection" not in text(f"kc project lint --project {PROJECT}")
 
 
+def test_a_red_is_placed_older_only_where_every_command_is():
+    """On its failing tests alone, or whole on the base by the same tests. A
+    red there that nothing tells from the tree's places nothing."""
+    alone = {"a": {"placed": "older"}}
+    for red, reruns, base, older in (
+            (["a"], alone, {}, True),
+            (["a", "b"], alone, {"b": "red"}, True),
+            (["b"], {}, {"b": "red"}, True),
+            (["a", "b"], alone, {"b": "green"}, False),
+            (["b"], {}, {"b": "unread"}, False),
+            (["b"], {}, {"b": "other_red"}, False),
+            # a check with no run on the base
+            (["a", "c"], alone, {}, False),
+            (["a"], {"a": {"placed": "phase"}}, {}, False),
+            (["a"], {"a": {"placed": "suite_only"}}, {}, False)):
+        assert red_measurement.placed_older(
+            {"red": red, "reruns": reruns, "base": base}) is older, (red, base)
+
+
+def test_a_dispatch_is_told_of_a_green_since_only_where_there_is_one():
+    m = {"text": "It went red.", "logs": {"gate": "/1", "regate": None}}
+    assert red_measurement.measurement_told(m) == "It went red."
+    m["logs"]["resumed"] = "/3"
+    said = red_measurement.measurement_told(m)
+    assert said.startswith("It went red. The run was then stopped ")
+    assert "(its output: /3)" in said and "That green is no fix" in said
+
+
 if __name__ == "__main__":
     _tests = [v for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

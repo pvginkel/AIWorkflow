@@ -122,7 +122,7 @@ else: its methods are those of the classes it inherits, each in a module of its 
 - `run_handover.py` — what a code-writer hands back beside its commits
 - `run_merge.py` — the merge, and the rebase onto a base that moved
 - `run_github.py` — a phase whose Target is a GitHub repo, and its scratch clone
-- `run_red_gate.py` — the road of a red gate until it is green
+- `run_red_gate.py` — the road of a red gate until it is green, over a stop too
 - `run_measurement.py` — a red gate measured before anyone edits
 - `run_on_base.py` — red commands run on the commit before the work they are red on
 - `run_gate_fixer.py` — the test-fixer's round on a red gate

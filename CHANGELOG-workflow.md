@@ -4,6 +4,31 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2027-01-02 — A phase's measured red is fixed, though the gate is green on the resume (v0.11.8, AIWF-448)
+
+A red phase gate is measured, and a red of the phase's own goes to the test-fixer. A resume runs the gate
+again first, and where that passed, the run dropped the red and merged the phase. On 2026-12-30 Pilot's
+halt fell between the two on PilotApp slice 115, whose new test failed in 1 of 5 runs. The gate passed by
+chance, and the slice went out with the test in it. Mending it took a card, a session and a build of its
+own. The operator ruled on 2027-01-01 that such a red counts as a flake that was found.
+
+- **The test-fixer gets that red before the phase merges,** where the resume's gate began on the tree
+  that was measured. It is told what was measured and that the gate has passed since. A red that nothing
+  placed goes the same way, as it does without a stop.
+- **The round keeps its number,** so a stop never costs one of the three.
+- **What the test-fixer hands back is taken as on a red gate.** Its `issues` go to the code-writer, also
+  where the next stop falls before that session. Its `blocked` stops nothing, since the gate has passed
+  on that tree.
+- **A red older than the phase gets its close-out entry, once.** A stop between the measurement and the
+  entry lost it before. Where the re-gate had been red, the resume's green gate now settles it with the
+  entry.
+- **On another tree the green gate stands,** as before, and so it does for a round that an older plugin
+  measured.
+
+**What a project changes:** nothing.
+
+`run-phase.md` § The per-phase round has the rule.
+
 ## 2027-01-01 — Pilot's halt stops a full test run, and the resume goes on with it (v0.11.7, AIWF-443)
 
 The run loop looked for Pilot's halt file before a session and not before a full test run. On
