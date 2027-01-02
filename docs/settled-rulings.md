@@ -174,6 +174,13 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   PilotApp's slice 104 wrote its docs 52 commits behind, its own doc plan changed on origin, and found out
   by chance. A base that falls behind while slices run side by side is how lanes work, and no fault to mend
   before the docs.
+- **A sentence about behaviour that the planning adds to a criterion says which cases it covers, and the
+  operator's own words are never narrowed for it** (2027-01-01): "a sentence about behaviour that the
+  planning itself adds to a criterion, and that says 'a', 'each', 'every' or 'no', lists the cases it covers,
+  those the phases name, or says which cases are left out. The plan-reviewer flags one that does neither. The
+  operator's own words are quoted as they are: a limit on those is a question to them." The ground: one such
+  sentence of AIWorkflow's slice 030 failed Acceptance twice, on cases the reviews had called remote, and four
+  phases were appended for it.
 - **Cross-session messaging in headless sessions is kc's switch**, off by default
   (`crossSessionInbound: refuse` + deny `ListAgents` only; `SendMessage` kept for a session's own
   sub-agents). The plugin passes nothing — no agent-frontmatter `disallowedTools`, no kc

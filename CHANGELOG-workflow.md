@@ -4,6 +4,28 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2027-01-02 — A criterion's sentence about behaviour says which cases it covers (v0.11.13, AIWF-450)
+
+Acceptance rules a criterion by its text, on every case the words reach. In AIWorkflow's slice 030 the
+planning had added to one: "A group that the session doesn't test again is told in its hand-back as not tested
+on what it pushed." The phase meant the groups that a new rule spares. Acceptance failed the sentence twice,
+on cases that the reviews had called remote. Four phases were appended for it, and 3 hours and 37 minutes of
+the run's 7 and a half came after the first fail. The operator ruled the change on 2027-01-01.
+
+- **A sentence about behaviour that the planning adds to a criterion lists the cases it covers, or says which
+  are left out,** where "a", "each", "every" or "no" makes it speak of more than one. The cases are those that
+  the phases name.
+- **The plan-reviewer flags one that does neither.** It is a `blocking` finding whose proposal says the cases,
+  so it goes to the writer's fix pass. Where the phases leave open whether a case is meant, it has options and
+  goes to the operator.
+- **The operator's own words are quoted as they are.** A limit on those is a question to them.
+- **A coverage-preservation criterion stays as it was,** "no coverage is lost; every deleted test has a named
+  successor" among them.
+
+**What a project changes:** nothing. A plan that is already written is not read again for this.
+
+`plan-template.md` § verification.json has the rule.
+
 ## 2027-01-02 — A claim about another repository is read at its origin in planning (v0.11.12, AIWF-440)
 
 The plan-preparer checks what a slice's requirements rest on. Nothing told it where to read a repository that

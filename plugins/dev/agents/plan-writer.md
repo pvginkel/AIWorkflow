@@ -117,13 +117,17 @@ quoted, never its number; `evidence` stays `[]` for Acceptance, the run's last s
 each criterion.
 Coverage-preservation criteria are allowed ("no coverage is lost; every deleted test has a named
 successor" — phrased as an outcome, never an inventory of paths). Doc-truth universals are
-banned. A criterion that slice.md, a ruling or a ruled finding makes owed after a held push
-or another operator action carries that as its `owed_after` key — never only in its
-`description`: the key is what seeds the operator's action in the close-out report, and a fix pass
-applies such a ruling the same way. You word that action, since it reaches the operator as you
-wrote it: the act as an imperative in their terms (`owed_act`) and how to do it (`owed_how`), and
-where settling the criterion is work after the act, a run or a measurement, that work and who or
-what does it (`owed_work`). Criteria that one act settles share one `owed_after` and its action.
+banned. A sentence about behaviour that you add yourself, and that "a", "each", "every" or "no"
+makes speak of more than one case, lists the cases it covers, those your phases name, or says
+which are left out (`plan-template.md` § verification.json). The operator's own words you quote as
+they are: a limit on those is a question for them. A criterion that slice.md, a ruling or a ruled
+finding makes owed after a held push or another operator action carries that as its `owed_after`
+key — never only in its `description`: the key is what seeds the operator's action in the
+close-out report, and a fix pass applies such a ruling the same way. You word that action, since it
+reaches the operator as you wrote it: the act as an imperative in their terms (`owed_act`) and how
+to do it (`owed_how`), and where settling the criterion is work after the act, a run or a
+measurement, that work and who or what does it (`owed_work`). Criteria that one act settles share
+one `owed_after` and its action.
 `${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md` § verification.json says what each key holds and
 which criteria carry it. Shape: `{"items": [{"id": "V01", "area": "…", "description":
 "…", "verdict": null, "rationale": "", "evidence": []}]}`, the `owed_` keys only on a criterion

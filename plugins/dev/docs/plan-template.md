@@ -364,6 +364,14 @@ The mechanical rules the parser holds every author to:
 - **Coverage-preservation criteria are allowed** ("no coverage is lost; every deleted test has
   a named successor" — phrased as an outcome, never an inventory of paths). **Doc-truth
   universals are banned** (a criterion asserting prose claims hold everywhere).
+- **A sentence about behaviour that the planning adds to a criterion says which cases it covers.**
+  Acceptance rules a criterion by its text, on every case the words reach, a remote one too. So
+  where "a", "each", "every" or "no" makes such a sentence speak of more than one case, it lists
+  the cases it covers, those the phases name, or says which are left out. "A group that the
+  session doesn't test again is told in its hand-back as not tested" reached every such group,
+  where the phase meant those that a new rule spares: Acceptance failed it twice, and a run grew
+  by four phases. A coverage-preservation criterion is no such sentence, since it is about the
+  tests. The operator's own words are quoted as they are: a limit on those is a question to them.
 - **A check compares a model's output exactly only on a ruling over its measured variance.** The
   plan-preparer measures how the output varies from run to run and puts the rates to the operator
   before the loop starts ([plan-preparer.md](../agents/plan-preparer.md), steps 2 and 3). A

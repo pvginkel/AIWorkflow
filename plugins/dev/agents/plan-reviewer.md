@@ -40,6 +40,14 @@ requirement's meaning rests on it (`${CLAUDE_PLUGIN_ROOT}/docs/spec-tree.md` § 
    preparer says is its own is no record.
    Doc-truth universals (a criterion asserting prose claims hold everywhere) are banned — flag
    any.
+   A sentence about behaviour that the planning added to a criterion, and that "a", "each",
+   "every" or "no" makes speak of more than one case, lists the cases it covers or says which are
+   left out (`${CLAUDE_PLUGIN_ROOT}/docs/plan-template.md` § verification.json). One that does
+   neither is a `blocking` finding: its proposal says which cases the criterion covers, those the
+   phases name, and it takes options only where the phases leave open whether a case is meant.
+   The operator's own words are never flagged for having no limit. Where the phases cover fewer
+   cases than those words do and no ruling says so, that is an `operator` finding, the limit being
+   a question to them.
 2. **Detailed designs correct.** Where the plan or an attachment pins a design (a contract shape,
    a protocol, an invariant), verify the load-bearing citations against the code — open the cited
    source and check it supports the sentence.
