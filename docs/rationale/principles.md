@@ -267,14 +267,18 @@ repo but not the code checkout (v0.9.1; **measured**).
 run, and in it the driver fetches the repo a phase targets before it dispatches the writer. Any other
 repo an agent reads holds refs as old as its clone. Origin's commits come into a base at the
 driver's own points: a fresh phase's start, and, as `[devlock] take_origin` has it, before the full
-test run and before a push.
+test run and before a push. Planning goes further: what it says another repository holds today is read
+at that repository's origin, and `grounding.md` names the commit.
 *Origin:* one run's executor called a sibling-repo commit that had been on `origin/main` for a
 day "absent from origin" and raised a Blocker over it (`run-phase.md` § The per-phase round,
 *Fetch*). Preflight owning the pull is v0.9.13. Taking origin before the push is v0.10.167: PilotApp
 slice 094 waited 69 minutes for the dev lease with another slice's push already on origin, and its
-own 41-minute gate would have fitted inside that wait (**measured**).
+own 41-minute gate would have fitted inside that wait (**measured**). Planning's rule is v0.11.12: one
+that read a mirror, which copies GitHub once a night, asked the operator for a fix made that same
+afternoon (**ruled**).
 *Stated in:* `run-phase.md` § The per-phase round and `run-delivery.md` § Delivery,
-`agents/code-writer.md` rule 9, [`preflight.md`](../../plugins/dev/docs/preflight.md).
+`agents/code-writer.md` rule 9, `agents/plan-preparer.md` step 2,
+[`preflight.md`](../../plugins/dev/docs/preflight.md).
 
 **Never work around an environmental problem — report `blocked`.** A missing tool, a dead
 service, a broken harness is the operator's, and an agent that improvises past it hides the fault.

@@ -4,6 +4,24 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2027-01-02 — A claim about another repository is read at its origin in planning (v0.11.12, AIWF-440)
+
+The plan-preparer checks what a slice's requirements rest on. Nothing told it where to read a repository that
+the environment does not check out. So it took the Gitblit mirror, which copies GitHub once a night and does
+not say how old its copy is. On 2026-12-27 a PilotApp planning asked the operator for a fix in
+ModernAppTemplate that had been made that same afternoon. The operator ruled the change on 2027-01-01.
+
+- **What another repository holds today is read at its origin,** with `gh api` or after a fetch, and
+  `grounding.md` names the commit it was read at.
+- **The mirror, a checkout nobody fetched and a finished slice's diff are for finding things,** never the
+  evidence.
+- **An origin that can't be read leaves the claim unverified,** with what refused the read.
+- **A sub-agent of the preparer's keeps the same rule,** which its brief gives it.
+
+**What a project changes:** nothing.
+
+`plan-preparer.md` step 2 has the rule.
+
 ## 2027-01-02 — The doc-writer hears which commits on origin its base lacks (v0.11.11, AIWF-438)
 
 The driver takes a moved origin in before the full test run, and leaves it out where the rebase conflicts. A

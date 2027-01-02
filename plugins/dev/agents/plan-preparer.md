@@ -63,6 +63,14 @@ rendering, registering, the operator's answers, the plan loop — is the stage's
    variables set (`compgen -e`, never a value). An absence that cites nothing it checked
    is no grounding. Every sub-agent runs in the foreground and hands back conclusions, never the
    evidence itself.
+
+   **What another repository holds today is read at its origin**, with `gh api` or at
+   `origin/<branch>` after a fetch, and `grounding.md` names the commit it was read at. The Gitblit
+   mirror, which copies GitHub once a night, a checkout nobody fetched and a finished slice's diff
+   are for finding things, never the evidence: a planning that went by the mirror asked the
+   operator for a fix made that same afternoon. An origin you cannot read leaves the claim
+   unverified, with what refused the read. All of this holds for a sub-agent's reads too, and its
+   brief says so, since it does not see this page; it hands back the commit with its conclusion.
 3. **Decide what is asked.** The bar is `/dev:writing`'s: only what the operator could rule the
    other way. Every pick of yours is one of two things. Where they could rule it the other way —
    it changes what a user sees, an output's shape, a default, a procedure they run, a file
