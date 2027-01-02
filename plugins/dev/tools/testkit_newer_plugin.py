@@ -127,6 +127,10 @@ class PluginHome:
         (target / ".claude-plugin").mkdir()
         (target / ".claude-plugin" / "plugin.json").write_text(
             json.dumps({**manifest, "version": version}))
+        # Its loops are processes of their own, which testkit_driver.py does not
+        # reach: the host's halt would stop them too.
+        self.change(version, "loop_halts.py",
+                    f"HALT_FILE = Path({str(self.home / 'halt-requested')!r})\n")
 
     def change(self, version, module, code):
         """`code` at the end of a module of the copy of `version`."""
