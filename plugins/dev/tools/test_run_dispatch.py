@@ -168,10 +168,37 @@ def test_phase_digest_logs_a_record_it_could_not_summarise():
                          [V["exec_done"], V["review_signoff"], *TAIL],
                          repo_root=repo)
         assert run_to_exit(r) == 0
-        assert ("[P2] digest: P1's done-record has no 'Later phases:' block "
+        assert ("[P2] digest: P1's done-record has no 'Later phases:' list "
                 "— carried whole") in (slice_dir / "log.txt").read_text()
         prompt = next(p for role, p in r.prompts if role == "code-writer")
         assert "**Done (P1).** Laid; no block behind it." in prompt
+
+
+def test_phase_digest_logs_a_label_with_no_list_behind_it():
+    """AIWF-445: such a record counted as summarised, so its bare label rode
+    the digest and the log said nothing."""
+    with tempfile.TemporaryDirectory() as tmp:
+        slice_dir, repo = make_slice(tmp, phases=[
+            phase_section("1", "Groundwork", done=True,
+                          body="**Done (P1).** Laid.\n\nLater phases:\n\n"
+                               "The seam is `x.py`.\n"),
+            phase_section("1a", "More", done=True,
+                          body="**Done (P1a).** Laid.\n\nLater phases:\n\n"
+                               "- call `y.py`.\n\nIts story.\n"),
+            ("2", "The feature"),
+        ])
+        r = ScriptedLoop(slice_dir,
+                         [V["exec_done"], V["review_signoff"], *TAIL],
+                         repo_root=repo)
+        assert run_to_exit(r) == 0
+        log = (slice_dir / "log.txt").read_text()
+        assert ("[P2] digest: P1's done-record has no 'Later phases:' list "
+                "— carried whole") in log
+        assert "P1a's done-record" not in log
+        prompt = next(p for role, p in r.prompts if role == "code-writer")
+        assert "The seam is `x.py`." in prompt
+        assert "Later phases:\n- call `y.py`." in prompt
+        assert "Its story." not in prompt
 
 
 # -- the gate, as a writer's dispatch names it --------------------------------

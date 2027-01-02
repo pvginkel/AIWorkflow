@@ -12,14 +12,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
+from plan_phases import ITEM_RE
+
 ORDER_RE = re.compile(r"^##\s+\**Push order\b(.*)$", re.IGNORECASE)
 BY_HAND_RE = re.compile(r"^\s*[-*]\s+\**by hand\**\s+—\s+(\S.*?)\s*$",
                         re.IGNORECASE)
 ORDER_ROW_RE = re.compile(r"^\s*[-*]\s+\**`?(\S+?)`?\**(?:\s+—\s+\S.*)?$")
-# An item of any Markdown list, of which a row is a `-` or `*` one. Its number
-# has two digits at most: a line of prose may open with a year or the number
-# of a slice.
-ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d{1,2}[.)])\s")
 # A delivery by hand that no row says: in prose, or as the why of one repo.
 HAND_SAID_RE = re.compile(r"\bby[ -]hand\b", re.IGNORECASE)
 HAND_OF_ONE_RE = re.compile(r"^\s*[-*]\s+\S+\s+—\s+\**by[ -]hand\b",

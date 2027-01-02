@@ -5,7 +5,7 @@ the done-records it carries. Stdlib only.
 
 import re
 
-from plan_phases import HEADING_RE, Phase, parse_plan
+from plan_phases import HEADING_RE, ITEM_RE, Phase, parse_plan
 
 # ---------------------------------------------------------------------------
 # The phase digest — the writer's orientation, rendered into its dispatch
@@ -96,9 +96,13 @@ def done_record_summary(phase: Phase) -> list[str] | None:
     """A done phase's record reduced to its two summary parts: the opener
     paragraph (what landed and the tests run) and the `Later phases:`
     list right after it (what is settled, what a later phase may use or is
-    owed). None when the record has no opener, or no `Later phases:` block
+    owed). None when the record has no opener, or no `Later phases:` list
     behind the opener — there is nothing to reduce, so the caller carries
     the record whole.
+
+    Blank lines between the label and its list are skipped. Only a list item
+    counts behind them: other text there is the record's own, and the label
+    has nothing behind it.
 
     The record is the phase's own story: rounds, witnessed reds, the gate
     line. A later phase's writer needs none of that, only the outcome and
@@ -116,11 +120,17 @@ def done_record_summary(phase: Phase) -> list[str] | None:
         i += 1
     if i >= len(record) or not LATER_PHASES_RE.match(record[i]):
         return None
-    block: list[str] = []
-    while i < len(record) and record[i].strip():
-        block.append(record[i])
+    label, i = record[i], i + 1
+    first = i
+    while i < len(record) and not record[i].strip():
         i += 1
-    return opener + [""] + _strip_blank(block)
+    if i >= len(record) or (i > first and not ITEM_RE.match(record[i])):
+        return None
+    listed: list[str] = []
+    while i < len(record) and record[i].strip():
+        listed.append(record[i])
+        i += 1
+    return [*opener, "", label, *listed]
 
 
 def records_without_summary(plan_text: str, phase_id: str) -> list[str]:

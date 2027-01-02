@@ -281,9 +281,10 @@ The mechanical rules the parser holds every author to:
   2. the record — the narrative, the witnessed reds, the fix rounds, the tests run — hard cap
      ~25 lines, settlements not narration.
   The run loop's phase digest hands later phases part 1 only; the doc phase's digest and the
-  slice review read the whole record. A record without the `Later phases:` list rides in later
-  dispatches whole (the driver's log names it), and a phase without the opener hands over its
-  whole section.
+  slice review read the whole record. Blank lines between the label and its list are skipped, and
+  the list ends at the first one after that. A record without the `Later phases:` list, one with a
+  bare label among them, rides in later dispatches whole (the driver's log names it), and a phase
+  without the opener hands over its whole section.
   A find that affects a later phase is edited *into that phase*, where its reader will trip
   over it, not left in the done-record.
 - **A phase is the gate, merge and rollback unit** — one branch, one gate run over every

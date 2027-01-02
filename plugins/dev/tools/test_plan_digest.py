@@ -184,6 +184,62 @@ def test_done_record_summary_takes_the_marker_bold_or_plain():
     assert plan_digest.records_without_summary(plan, "2") == []
 
 
+def _recorded(body: str) -> tuple[str, plan_phases.Phase]:
+    """A plan whose P1 is done with `body` as its record, and that phase."""
+    plan = "\n".join([
+        "# Slice 9 — The list", "", "## Phases", "",
+        phase_section("1", "Groundwork", done=True, body=body),
+        phase_section("2", "Mine", body="Do this.\n")])
+    return plan, plan_phases.parse_plan(plan)[0][0]
+
+
+def test_done_record_summary_takes_a_list_behind_blank_lines():
+    """AIWF-445: a blank line between `Later phases:` and its list is ordinary
+    Markdown. Of AIWorkflow's slice 029 three phases in a row had one, and the
+    next writer got three bare labels."""
+    for label in ("Later phases:", "**Later phases:**"):
+        for blank in ("\n", "\n\n\n", "  \n"):
+            plan, phase = _recorded(
+                f"**Done (P1).** Landed.\n\n{label}\n{blank}"
+                "- use the seam,\n  from your handler.\n- the fixture is owed.\n"
+                "\nGate: OK\n")
+            assert plan_digest.done_record_summary(phase) == [
+                "**Done (P1).** Landed.", "", label, "- use the seam,",
+                "  from your handler.", "- the fixture is owed."], (label, blank)
+            assert plan_digest.records_without_summary(plan, "2") == []
+            digest = plan_digest.build_phase_digest(plan, "2", "", [], [])
+            assert f"{label}\n- use the seam,\n" in digest
+            assert "Gate: OK" not in digest
+    _, numbered = _recorded("**Done (P1).** Landed.\n\nLater phases:\n\n"
+                            "1. use the seam.\n")
+    assert plan_digest.done_record_summary(numbered)[-1] == "1. use the seam."
+
+
+def test_a_label_with_nothing_behind_it_is_a_record_without_a_summary():
+    """AIWF-445: at the end of the record, or with the record's own text behind
+    a blank line, which is not taken for the list. The record rides whole."""
+    for label in ("Later phases:", "**Later phases:**"):
+        for behind in ("", "\n\n",
+                       "\nThe re-capture found two payloads.\n\n- its story\n",
+                       "\n**Round 2 (F1).** The story.\n",
+                       "\n2026 was the year.\n"):
+            plan, phase = _recorded(
+                f"**Done (P1).** Landed.\n\n{label}\n{behind}")
+            assert plan_digest.done_record_summary(phase) is None, behind
+            assert plan_digest.records_without_summary(plan, "2") == ["1"]
+            digest = plan_digest.build_phase_digest(plan, "2", "", [], [])
+            assert "\n".join(plan_digest.done_record(phase)) in digest
+
+
+def test_text_right_behind_the_label_is_taken_as_it_stands():
+    """With no blank line between, what follows the label is its own, whether
+    it opens with a list marker or not."""
+    _, phase = _recorded("**Done (P1).** Landed.\n\nLater phases:\n"
+                         "nothing is owed.\n\nGate: OK\n")
+    assert plan_digest.done_record_summary(phase) == [
+        "**Done (P1).** Landed.", "", "Later phases:", "nothing is owed."]
+
+
 if __name__ == "__main__":
     _tests = [v for k, v in sorted(globals().items())
               if k.startswith("test_") and callable(v)]

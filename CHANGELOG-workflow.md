@@ -4,6 +4,24 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2027-01-02 — A `Later phases:` list behind a blank line reaches the next writer (v0.11.10, AIWF-445)
+
+A writer's dispatch has, of each earlier phase, the `**Done (P<id>).**` paragraph and the `Later phases:`
+list of its done-record. The driver read that list up to the first blank line. So one between the label and
+the list, which is ordinary Markdown, left the next writer the bare label, and the log said nothing. In
+AIWorkflow's slice 029 three phases in a row had it, and what they had to say of the new module and its test
+fixtures was found only by opening the plan. Of 1,666 done phases in three spec repos 250 have that blank
+line. The operator ruled the change on 2027-01-01.
+
+- **Blank lines between the label and its list are skipped,** however many, with the label bold or plain.
+- **A label with no list behind it is a record without a summary.** The whole record rides in the dispatch
+  and the log names it. Other text behind the blank line is the record's own, and is not taken for the list.
+- **A blank line inside the list still ends it there.**
+
+**What a project changes:** nothing.
+
+`plan-template.md` has the rule.
+
 ## 2027-01-02 — A red build is held against the one before it by what it is red on (v0.11.9, AIWF-444)
 
 A suite that is red again after its red phase is the operator's question. A build mostly has one row with

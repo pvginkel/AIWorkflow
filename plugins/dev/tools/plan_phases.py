@@ -30,6 +30,9 @@ REVIEW_RE = re.compile(r"^\s*\**Review\**\s*:\**\s*`?([^`]+?)`?\s*$")
 # Several paths, each perhaps in backticks or quotes: they are split out of
 # the whole value (`Phase.resolve_target`), not captured one by one.
 NEVER_PRINT_RE = re.compile(r"^\s*\**Never print\**\s*:\**\s*(.+?)\s*$")
+# An item of any Markdown list. Its number has two digits at most: a line of
+# prose may open with a year or the number of a slice.
+ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d{1,2}[.)])\s")
 
 
 class Phase:

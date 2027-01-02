@@ -96,7 +96,7 @@ class RunDispatch:
             plan_text = ""
         for pid in records_without_summary(plan_text, phase_id):
             self.log(f"[P{phase_id}] digest: P{pid}'s done-record has no "
-                     "'Later phases:' block — carried whole")
+                     "'Later phases:' list — carried whole")
         try:
             intent = slice_intent((self.slice_dir / "slice.md").read_text())
         except OSError:
