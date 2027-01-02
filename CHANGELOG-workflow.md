@@ -4,6 +4,27 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2027-01-02 — Onboarding a repo with no code writes engineering discipline alone (v0.11.14, AIWF-441)
+
+`/dev:onboard` writes the three docs that every later plan, phase and review is held to. In a repo with no
+code it had only the design to ground them in. PilotStatusMatrix's came out of a headless run on 2026-12-18
+with the design's handover restated as rules. They settled questions that were open, kept a behaviour that
+the operator had since dropped, and had three rules nobody had ruled. Catching it took a second round, and
+the first stays in a public repo's history. The operator ruled the change on 2026-12-31.
+
+- **In a repo with no code the `design_philosophy`, test strategy and doc plan docs hold engineering
+  discipline,** and point at the design where it stands with its amendments. They restate none of it.
+- **A question the design leaves open, and a live check, are left to the first slice's plan** to put to the
+  operator. No default settles one, and a headless run records no assumption for it.
+- **The first slice learns of them in three places:** the `design_philosophy` doc says whose they are, the
+  strategy doc says that there is no live check yet, and the onboarding's report names each question.
+- **A model doc from another repo gives the form alone,** and none of its product's rules.
+- **A repo with code is onboarded as before,** its live check run before it is written down.
+
+**What a project changes:** nothing. A repo onboarded before this keeps its docs as they are.
+
+`/dev:onboard` § 4 has the rule.
+
 ## 2027-01-02 — A criterion's sentence about behaviour says which cases it covers (v0.11.13, AIWF-450)
 
 Acceptance rules a criterion by its text, on every case the words reach. In AIWorkflow's slice 030 the

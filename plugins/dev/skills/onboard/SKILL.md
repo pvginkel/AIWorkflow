@@ -251,8 +251,8 @@ plan = "<path-to-doc>"
 Three of those point at **project-owned docs that must exist** — preflight checks the files, and
 agents read them:
 
-- **`test_phase.strategy`** — how a *slice* is proven once its phases are merged. If the repo has
-  no such procedure, this is the moment to write one with the operator. In a repo that nothing
+- **`test_phase.strategy`** — how a *slice* is proven once its phases are merged. If a repo with code
+  has no such procedure, this is the moment to write one with the operator. In a repo that nothing
   builds yet, its push step says so, and says that the slice that adds the first build rewrites
   the step in a code phase: that slice's Acceptance executes this doc, and the slice review reads what
   a code phase wrote, which it never does of the doc phase's
@@ -262,11 +262,31 @@ agents read them:
 - **`design_philosophy`** — the change discipline (breaking changes, tombstones, defensive
   caveats, what "tested" means here).
 
-**Those three docs are the work; `.aiworkflowrc` is ten lines.** On a first-time onboarding they
-run to a few hundred, and two things make them specific rather than generic: a **model** — the same
-doc from a repo in the same situation, since one production deployment and no dev instance is a
-different procedure from a repo with both — so find one and name it; and **executing the live check
-before writing it down**.
+**In a repo with no code yet, the three docs hold engineering discipline and nothing of the
+product.** How a change is made, tested and documented can be settled before there is code. What the
+product does can't be settled here, and every later plan, phase and review is held to what these docs
+say. One onboarding wrote a design's handover into them as rules: it kept a behaviour that the
+operator had since dropped, settled questions that were open, and added three rules nobody had ruled.
+
+- **They point at the design and restate none of it.** The pointer goes to where the design stands
+  with its amendments: its page, and the record that the changes made since go to. It never names one
+  section of a handover as the binding source. With no design written anywhere, they say that.
+- **A question the design leaves open, and a live check, are left to the first slice's plan to put to
+  the operator.** They are no decision points of this run: no default settles one, and a headless run
+  records no assumption for it. So write no live check, and run none. Three places carry them over:
+  - the `design_philosophy` doc says that the first slice's plan puts both to the operator, since
+    whoever writes or reviews a plan is handed that doc;
+  - the strategy doc says that there is no live check yet, and that the slice whose plan settles one
+    writes it there in a code phase, as with the push step above;
+  - your report names each question you met (step 7), for the first slice's request.
+- **A model gives the form alone.** What it says of its own product, or of the live systems it
+  touches, stays behind.
+
+**Those three docs are the work; `.aiworkflowrc` is ten lines.** On a first-time onboarding of a repo
+with code they run to a few hundred, and two things make them specific rather than generic: a
+**model** — the same doc from a repo in the same situation, since one production deployment and no
+dev instance is a different procedure from a repo with both — so find one and name it; and
+**executing the live check before writing it down**.
 
 - **Write the live check by running it, stop recipe included.** A test agent executes the doc
   verbatim, and the half written from imagination is always the stop. Killing the `cexec` client
@@ -410,4 +430,4 @@ A green run profile means the contract holds, the tree is clean, and the baselin
 the operator: what was deleted, what was left behind and why, which references you rewrote, what was
 archived out to `archive/quality/`, the automation each component now declares (naming any that
 declare no tests, as a decision they made), what the spec-repo reshaping moved, and anything still
-open.
+open, each question left to the first slice's plan (step 4) among it.
