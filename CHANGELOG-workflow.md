@@ -4,6 +4,29 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2027-01-02 — A card asked for in the close-out is looked up in the tracker first (v0.11.15, AIWF-439)
+
+The wrap-up asks for cards and has no tracker, by design, and nothing after it looked. So whoever answered the
+report had to search first. PilotApp slice 055's asked for a card for a fault that P-482 had held for a month,
+and for a bigger database volume, which ANS-390 had ruled out. IntercomServer slice 004's asked for one beside
+TA-2, which was Done, and for one in a project that the tracker does not have. The operator ruled the change
+on 2027-01-01.
+
+- **Before the close-out is rendered, `/dev:run-slice` looks each card asked for up in the tracker,** open and
+  closed cards both. These are the card requests, and each other entry whose proposal files a card, an
+  action's work after its act included.
+- **The section then names the card it found, with its state, or says that there is none.**
+- **Where an open card holds the fault, the proposal becomes a comment on it,** `Comment on P-482, no new card:
+  …`. The continuation puts the entry's section on that card and files nothing.
+- **Where a card ruled the other way, the section opens on that,** and the proposal follows it.
+- **A proposal names a project that the tracker has.**
+- **Without a tracker the report goes out all the same,** and says at its head that no card was looked up.
+- **The wrap-up still has no tracker,** and no longer guesses at what one holds.
+
+**What a project changes:** nothing.
+
+`/dev:run-slice` § The close-out has the step, `close-out.md` § The continuation what the answer does.
+
 ## 2027-01-02 — Onboarding a repo with no code writes engineering discipline alone (v0.11.14, AIWF-441)
 
 `/dev:onboard` writes the three docs that every later plan, phase and review is held to. In a repo with no

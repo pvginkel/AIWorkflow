@@ -181,6 +181,13 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   operator's own words are quoted as they are: a limit on those is a question to them." The ground: one such
   sentence of AIWorkflow's slice 030 failed Acceptance twice, on cases the reviews had called remote, and four
   phases were appended for it.
+- **A card asked for is looked up in the tracker by the run's own session, and the wrap-up gets no tracker**
+  (2027-01-01): "before the report is rendered: for each entry that asks for a card, the session searches the
+  tracker for its subject, open and closed cards both. The section the operator reads then names the card it
+  found, with its state, or says there is none. Where a card already holds the fault, the proposal becomes a
+  comment on that card. Where a card ruled the other way, the section says so. The project it names is one the
+  tracker has. The wrap-up still gets no tracker." The ground: PilotApp slice 055's report asked for a card
+  that slice 054's had already led to, and for a bigger volume, which another card had ruled out.
 - **Cross-session messaging in headless sessions is kc's switch**, off by default
   (`crossSessionInbound: refuse` + deny `ListAgents` only; `SendMessage` kept for a session's own
   sub-agents). The plugin passes nothing — no agent-frontmatter `disallowedTools`, no kc

@@ -32,7 +32,7 @@ takes, `<task>` the brief's plan task, and a tool is
   tool's result: a turn never ends to wait for one. Brief it with the slice folder, the paths it
   works on and the section of this skill it follows; it hands back a receipt — what it did, with
   the commits, and the path of any store of asks it wrote.
-- **The tracker** — the slice card, the cards a ruling asks for — speaks your host convention
+- **The tracker** — the slice card, the cards an entry or a ruling asks for — speaks your host convention
   (`${CLAUDE_PLUGIN_ROOT}/docs/project-contract.md` §3). Load it before the first tracker call,
   yours or a sub-agent's: nothing in the pipeline loads it for you. The slice card's id is
   `slice.md`'s `issue:`.
@@ -319,21 +319,49 @@ At exit 0, in this order:
    which keeps it in `debrief.json` beside theirs and hands the whole to Pilot where Pilot takes
    it, a line in `log.txt` saying what came of it.
    Your debrief is the file's, never the turn's last message. Only the turn the run completes
-   in gives one, this one, whether or not it ends on the report's document (step 6): a turn that
+   in gives one, this one, whether or not it ends on the report's document (step 7): a turn that
    hands back before the run completes, on a question, an error's diagnosis, a halt or a stop,
    gives none.
 2. `close_slice.py <slice>` — the README entry to Completed, the folder `git mv`ed to
    `slices/completed/`, `run.lock` deleted, all staged by name. Below, `<slice>` is the folder at
    its new path. No document of the slice is open at exit 0, so the move is safe (pilot.md § The
    documents).
-3. `close_out.py render <slice> --step <task>` — the report once more, its title the plan's
-   one-liner, which says the slice as it was planned. With no ticket in the brief, a `--context`:
-   the cards the answers ask for are filed without a parent.
-4. Commit the folder by name — `state.json`, `debrief.json`, `log.txt`, `close-out.json`,
+3. **Look each card asked for up in the tracker.** The wrap-up has none, so a request can be for a
+   fault that a card holds already, or for what one ruled out, and the operator reads it next.
+   - **Which entries**: `close_out.py show <slice> | grep -E '^##|^\*\*(Proposal|Route):'` lists the
+     live ones by the place they come to. Take each under `## Card requests`, and each other that
+     comes to the operator and whose proposal files a card, an action's work after its act included.
+     With none, go on. More than a few are a sub-agent's, briefed with this step.
+   - **Search for its subject**, in the words another author would have used, over the open and the
+     closed cards of every project, and read a card before you name it.
+   - **The section says what you found** (`restate`, its heading and the rest of its body as they
+     stand, under `/dev:writing`): the card, by its id and what it says, its state, and its words that
+     you go by, quoted with today's date; or that the tracker has none.
+     - An open card that holds the fault: the proposal becomes `Comment on <id>, no new card: <what
+       this adds to it>`.
+     - One that ruled the other way, open or closed: the section opens on that, and the proposal
+       becomes to close the entry, or says what outweighs the ruling.
+     - One closed otherwise: the request stays where the entry shows the fault after that, and its
+       section names that card. Where the card's work settled it, the proposal becomes to close the
+       entry.
+   - **The project a proposal names is one the tracker has**: for a repository without one, the
+     project that the host's convention gives it. Where it gives none, the section says so and the
+     proposal names this project.
+   - **An entry stays in the place it had.** Under `## Card requests` a changed proposal is written
+     with `propose --card`: a plain one closes an entry that only its `card:` line kept open. In any
+     other place it is the plain `propose`, since `--card` takes off what the place says, that nobody
+     looked at the entry or that it is held for a slice. Sign both verbs `--by run-slice`, and list
+     again at the end.
+   - **Without the tracker**, or where it fails, change nothing, and have the next step say so.
+4. `close_out.py render <slice> --step <task>` — the report once more, its title the plan's
+   one-liner, which says the slice as it was planned. A `--context` says what holds for every card
+   the report asks for: with no ticket in the brief, that they are filed without a parent; where step
+   3 had no tracker, that none was looked up, and why.
+5. Commit the folder by name — `state.json`, `debrief.json`, `log.txt`, `close-out.json`,
    `close-out.md`,
    `close-out-record.md`, `asks/` — dropping only a stale `bailout.json`.
-5. Move the slice card to delivered.
-6. Register `close-out.md`, attach `close-out-record.md`, `plan.md` and `verification.json` to
+6. Move the slice card to delivered.
+7. Register `close-out.md`, attach `close-out-record.md`, `plan.md` and `verification.json` to
    it, and end the turn. A report with no ask renders no `close-out.md`: then its end runs at once,
    `close_out.py close`, `render`, the commit and the slice card to done, and the turn ends.
 

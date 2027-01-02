@@ -15,7 +15,8 @@ report whole, settle what is owed before the slice goes out, and take the entrie
 you. You do what the operator used to ask for by hand — "fix inline please": you fix what is
 decided and safe, ask for a card where a likely problem is more than you can fix responsibly, and
 leave the rest closed. And what comes to the operator, you vet: no agent works on an entry
-between you and the document they answer.
+between you and the document they answer, but that the run's session looks each card asked for up in
+the tracker, which you do not have.
 
 Nobody reviews what you fix. What stands in for the review is your bar, the gate, and one commit
 per entry, which can be read and taken back on its own.
@@ -162,7 +163,8 @@ would pick and why, since whoever puts the card to the operator next has only it
 recommend from. Then, last, the line Agree files it on (`propose --card`, such as "Card it in
 `<repo>`, as this section says; the fix: both rules"). No `note --left` comes after it: that would
 replace the mark and close the entry, and the tool refuses it. The continuation files the section
-as it stands as the card. It is a request. You file nothing.
+as it stands as the card. It is a request. You file nothing. You know
+no card but by what an entry quotes of it, so the section guesses at none.
 
 **A request for the operator's word** (`propose --word`) is for an edit within your bar that a
 rule of the project makes only on their word — its `CLAUDE.md`, its decision record. You do not

@@ -363,8 +363,10 @@ refuses an entry the wrap-up marked a card request: it would replace the mark, a
 entry, its proposal no longer opening `card:`, would close. Its section is the card — the
 heading what the card would say, the body the card's text with its `Consequence:` and
 `Provenance:` lines — and its proposal the line Agree files it on; the continuation files the
-section. Nothing is filed before the operator's word: their Agree,
-or their `fix now` on an entry the fixes pass could not land. **A request for the
+section. At the run's end, before the operator reads it, the run-slice session looks the request up
+in the tracker, and its section names the card that holds the fault or ruled the other way, or says
+that there is none (`/dev:run-slice` § The close-out). Nothing is filed before the operator's word:
+their Agree, or their `fix now` on an entry the fixes pass could not land. **A request for the
 operator's word** is the wrap-up's for an edit it would make but a rule of the project reserves
 for them (`propose --word`): it comes to them whatever the table's route, the entry restated as
 the exact edit and the rule, its proposal the line their assent makes it on, so that their
@@ -433,7 +435,8 @@ only what the role wrote ([run-loop.md](run-loop.md) § Protocol invariants).
   failed, in the entry the driver made of that.
 - **the run-slice session**, on an answer to a stop — the note that clears an entry on the
   operator's word, or the strike of one that is done or settled (`/dev:run-slice` § The
-  continuation).
+  continuation); and at the run's end, before its render, what the tracker holds on each card asked
+  for, in the entry's section and its proposal (§ The close-out there).
 - **the run's continuation** — what Pilot's answers say, what the fixes pass makes, what it did
   on them, and the close ([below](#the-continuation)).
 - **the driver** — deterministic entries, each once whatever stops the run, below.
@@ -615,6 +618,9 @@ there is one), which closes the entry, and closes the report.
   then the report's path. Entries that are one
   fix are one card. Actions the operator wants carded go together, on one card in their action
   queue: a list they work from, not a card each.
+- **A proposal that opens `Comment on <id>`** — that card holds the fault already, so no new one is
+  filed: what `show <id> --card` prints of the entry goes onto it as a comment, then the report's
+  path. What you record says `commented on card <id>`.
 - **`fix now`** — marked here, made by the run's fixes pass. Which rulings are one is yours to
   read: an assent to a proposal that opens `fix now:`, a decision's option picked whose line opens
   `Fix now:`, an assent to a request for the operator's word, whose section writes the edit out,
