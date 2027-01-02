@@ -138,6 +138,7 @@ from run_diffs import RunDiffs  # noqa: E402
 from run_dispatch import RunDispatch  # noqa: E402
 from run_doc_diffs import RunDocDiffs  # noqa: E402
 from run_doc_gate import RunDocGate  # noqa: E402
+from run_doc_origin import RunDocOrigin  # noqa: E402
 from run_docs import RunDocs  # noqa: E402
 from run_docs_landing import RunDocsLanding  # noqa: E402
 from run_extra_apps import RunExtraApps  # noqa: E402
@@ -221,7 +222,7 @@ class RunLoop(RunState, RunRepos, RunOrigin, RunRulings, RunExtraApps, RunPlan, 
               RunSweepRerun, RunSweepRows, RunSweepFixer, RunDeliveryReds,
               RunDeliveryMeasurement, RunDelivery, RunPushOrigin, RunRebaseGate, RunAcceptance,
               RunCriteria, RunPushCheck, RunGithub, RunDocs, RunDocsLanding, RunDocDiffs,
-              RunDiffSections, RunDocGate, RunWrapUp, RunWrapUpSession, RunWrapUpGate,
+              RunDocOrigin, RunDiffSections, RunDocGate, RunWrapUp, RunWrapUpSession, RunWrapUpGate,
               RunWrapUpRed, RunWrapUpLeftOut, RunTakeBack, RunFixes, RunFixesRepos, RunFixesSession,
               RunFixesRecord, RunProject, RunSpecPush, RunStart, RunCourse, RunStops):
     def __init__(self, slice_dir: Path, resume: bool, verbose: bool = False,

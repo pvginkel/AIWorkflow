@@ -115,7 +115,7 @@ class RunPushOrigin:
                               root=root)
             both = self._migrations_on_both(root, line, tip)
             record, why = (
-                self._origin_left(None, root, base, own, behind, both)
+                self._origin_left(None, root, base, tip, own, behind, both)
                 if both else
                 self._onto_origin(None, root, base, tip, own, behind))
             row = {"round": round_, "repo": str(root), "base": base,

@@ -67,9 +67,10 @@ review, not a cost. Then:
   bails the resume rather than resetting. SecretRotator slice 051's P12 writer hit the session
   cap, the resume reset its test edits away, and the next writer rebuilt them from the dead
   session's transcript.
-- **Fetch** — before the session, the driver fetches the target repo's `origin`. Between that and
-  Delivery nothing does: the driver branches off the **local** base and ff-merges back into it, so a
-  repo cloned days ago keeps the `origin/<base>` that came with the clone, and an agent reading that
+- **Fetch** — before the session, the driver fetches the target repo's `origin`. A full test run that
+  takes origin first and the doc phase ([run-tail.md](run-tail.md) § Doc phase) fetch again, and up to
+  Delivery nothing else does: the driver branches off the **local** base and ff-merges back into it,
+  so a repo cloned days ago keeps the `origin/<base>` that came with the clone, and an agent reading that
   ref reads the day of the clone — one run's executor called a sibling-repo commit that had been on
   `origin/main` for a day "absent from origin" and raised a Blocker over it. Refs only, save one
   move, which is made again before the full test run and before a push where the driver takes origin

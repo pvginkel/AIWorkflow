@@ -186,7 +186,7 @@ Deterministic facts from the driver:
   behind the driver's gate over what the slice committed since its full test
   run. A red there costs a fix round, so a doc that a build or a test reads is
   yours to check.
-- A doc edit in the spec repo, {spec_root}, is checked with the plugin's
+{origin_lines}- A doc edit in the spec repo, {spec_root}, is checked with the plugin's
   spec check over the files you changed there and no others: other runs'
   files and this run's own record share that tree.
   `python3 {spec_check} --base {spec_base} {spec_root} --paths <each file you changed there>`
@@ -217,6 +217,30 @@ DOC_AGAIN_BLOCK = """\
   in every repo it committed in, as in one a diff row names. It committed:
 {rows}
 """
+
+# DOC_PHASE_PROMPT's `{origin_lines}`, one per repo where origin holds commits
+# that `{line}`, the branch its docs are written on, lacks (run_doc_origin.py):
+# `{behind}` of them, up to origin's commit `{origin}`. `{why}` is the reason the
+# driver left them out for, as its log has it or one of those below, and
+# `{docs}` DOC_ORIGIN_DOCS or DOC_ORIGIN_NO_DOCS.
+DOC_ORIGIN_LINE = """\
+- {root}: origin/{base} holds {behind} commit(s) that {line} lacks, up to
+  `{origin}`, and the driver left them out: {why}. {docs}
+"""
+# Closes the reason of a try that commits have come in behind.
+DOC_ORIGIN_SINCE_LEFT = ". Of them, {later} came in after it tried"
+DOC_ORIGIN_SINCE = ("it last {took} origin in at `{origin}`, and they have come "
+                    "in since")
+DOC_ORIGIN_OFF = ("`[devlock] take_origin` is off, so it takes origin in only as "
+                  "a phase starts")
+DOC_ORIGIN_NOTHING_OWN = ("{base} has no commit of its own to push, and the driver "
+                          "passes such a repo over")
+DOC_ORIGIN_UNTRIED = ("it takes origin in before a full test run and before a "
+                      "push, and no try to take these in is on record")
+DOC_ORIGIN_DOCS = "They changed {count} doc(s): {named}."
+DOC_ORIGIN_PLAN = ", which you execute"
+DOC_ORIGIN_NO_DOCS = ("None of the files they changed is a page of Markdown, "
+                      "reStructuredText or AsciiDoc.")
 
 # The header, after its repo, of the section that closes each doc diff file
 # and a slice review's (`_own_commits_section`): a block per commit the

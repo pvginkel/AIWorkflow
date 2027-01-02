@@ -378,6 +378,11 @@ run's record.
   had alone; `how`, `rebased`, `merged` or `left`; `head`, the base's commit after it; for one taken the
   `sweep` that ran on that head, null where none did, and for one left `why`. The round's dispatch says a
   repo's last row.
+- `origin_tried`: per repo the last time the driver set out to take a moved origin into its base, at a
+  phase's start as before a full test run or a push: `origin`, the commit it stood at, and `why` it was
+  left, null where it is in. The doc-writer's dispatch gives it as the reason that the base lacks commits. A
+  run that an older plugin began has none until its next try, and `test_origin`'s last row of the repo is
+  read instead.
 - `owed_to_push`: the criteria the last acceptance round left `owed` to a push still to come, each with its
   rationale. The round after that push is held to a verdict on them.
 

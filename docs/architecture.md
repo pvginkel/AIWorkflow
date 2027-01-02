@@ -170,6 +170,8 @@ else: its methods are those of the classes it inherits, each in a module of its 
 - `run_docs.py` — the doc phase and the doc-writer's round
 - `run_docs_landing.py` — what the doc-writer leaves, and its merge
 - `run_doc_diffs.py` — the diff files the doc-writer writes from
+- `run_doc_origin.py` — what the doc-writer is told of origin's commits that its docs are written
+  without
 - `run_doc_gate.py` — the gate over what is written after the full test run
 
 **Delivery**, the slice's push by the driver:

@@ -4,6 +4,30 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2027-01-02 — The doc-writer hears which commits on origin its base lacks (v0.11.11, AIWF-438)
+
+The driver takes a moved origin in before the full test run, and leaves it out where the rebase conflicts. A
+code-writer and the acceptance session are then told. The doc-writer was not. In PilotApp slice 104 the take
+failed three times on one test file, and the docs were written on a base 52 commits behind. Origin had
+changed 28 doc files, the doc plan that the writer executes among them, and it found that out by chance. The
+operator ruled the change on 2027-01-01.
+
+- **The dispatch says how many commits its doc branch lacks, why the driver left them out, and which docs
+  they changed.** It names the project's doc plan first, then pages of Markdown, reStructuredText and
+  AsciiDoc, 20 paths in all and the number of the rest.
+- **The reason is what came of the driver's last try,** at a phase's start too, with how many commits came
+  in after it. With no try on record the dispatch says why there is none, such as a hold of the plan's or
+  `take_origin` switched off.
+- **Each other code repo of the slice has a line of its own,** since a doc edit there is committed on its base.
+- **The driver fetches before it counts.** Nothing is rebased and nothing stops, also where the fetch fails.
+- **A dispatch whose bases lack nothing reads as before.**
+- **On record:** `origin_tried` in the run's state, the last try per repo. A run that an older version began
+  goes on, and its reason is read from `test_origin`.
+
+**What a project changes:** nothing.
+
+`run-tail.md` § Doc phase has the rule, `state-json.md` the key, and `run_doc_origin.py` is the new module.
+
 ## 2027-01-02 — A `Later phases:` list behind a blank line reaches the next writer (v0.11.10, AIWF-445)
 
 A writer's dispatch has, of each earlier phase, the `**Done (P<id>).**` paragraph and the `Later phases:`

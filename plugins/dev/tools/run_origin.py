@@ -34,7 +34,8 @@ class RunOrigin:
 
         Every fetch of a slice's repo that the run loop makes is this one: at a
         phase's start and an acceptance round's, where the driver takes origin
-        (`_take_test_origin`), after each push it makes, at the push check, and
+        (`_take_test_origin`), before a doc-writer's round
+        (`_doc_origin_lines`), after each push it makes, at the push check, and
         as the fixes pass cuts its branch and takes up its round. The
         driver branches off the LOCAL base branch and ff-merges back into it,
         so without them a repo cloned days ago keeps whatever `origin/<base>`
@@ -103,7 +104,9 @@ class RunOrigin:
                           lines[0] if lines else f"git exited {rc}")
             self.log(f"[P{phase_id}] {base} left {behind} commit(s) behind "
                      f"origin/{base} in {root.name}: {reason}")
+            self._note_try(root, tip, f"{base} was not fast-forwarded ({reason})")
             return None
+        self._note_try(root, tip)
         self.log(f"[P{phase_id}] {base} fast-forwarded {behind} commit(s) to "
                  f"origin/{base} in {root.name}")
         return None
@@ -173,7 +176,8 @@ class RunOrigin:
         `blocked`, since nothing may be swept on a base half taken; a
         phase's start goes on."""
         def left(why: str) -> tuple[None, str]:
-            return self._origin_left(phase_id, root, base, own, behind, why)
+            return self._origin_left(phase_id, root, base, tip, own, behind,
+                                     why)
 
         if self._is_spec_root(root):
             return left(
@@ -247,6 +251,7 @@ class RunOrigin:
                  + (f"origin/{base} merged into {line}" if shared
                     else f"{line} rebased onto origin/{base}")
                  + f", {was[:12]} → {now[:12]}")
+        self._note_try(root, tip)
         return {"how": how, "base": base, "own": int(own),
                 "behind": int(behind)}, ""
 
@@ -272,9 +277,19 @@ class RunOrigin:
         it is for a full test run or the push."""
         return "[origin]" if phase_id is None else f"[P{phase_id}]"
 
+    def _note_try(self, root: Path, tip: str, why: str | None = None) -> None:
+        """The last time the driver set out to take origin, at `tip`, into
+        `root` (`origin_tried`): `why` it left it, None where it is in. The
+        doc-writer is told (run_doc_origin.py)."""
+        self.state.setdefault("origin_tried", {})[str(root)] = {
+            "origin": tip, "why": why}
+
     def _origin_left(self, phase_id: str | None, root: Path, base: str,
-                     own: str, behind: str, why: str) -> tuple[None, str]:
-        """`_onto_origin`'s answer for a base left as it stands, logged."""
+                     tip: str, own: str, behind: str, why: str
+                     ) -> tuple[None, str]:
+        """`_onto_origin`'s answer for a base left as it stands, logged and
+        noted."""
+        self._note_try(root, tip, why)
         self.log(f"{self._origin_label(phase_id)} {self._line(root, base)} and "
                  f"origin/{base} have diverged in {root.name} ({own} commit(s) "
                  f"local, {behind} on origin) — not moved: {why}")

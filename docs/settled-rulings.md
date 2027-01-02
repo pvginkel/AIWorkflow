@@ -167,6 +167,13 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   PilotApp's slice 108, an image and two flaky tests. From the second on the run stopped, each time after
   half an hour of building, to say that its phase had not fixed "it". Reds of the full test run
   and of the gate before the push are still compared with one another by their suite.
+- **The docs may be written on a base that lacks origin's commits, and the doc-writer is told**
+  (2027-01-01): "where origin still holds commits that the doc branch's base lacks, the doc-writer's dispatch
+  says how many, why the driver left them out, and which docs they changed, as the code-writer's and the
+  acceptance session's dispatches do. Nothing else changes: no extra rebase and no stop." The ground:
+  PilotApp's slice 104 wrote its docs 52 commits behind, its own doc plan changed on origin, and found out
+  by chance. A base that falls behind while slices run side by side is how lanes work, and no fault to mend
+  before the docs.
 - **Cross-session messaging in headless sessions is kc's switch**, off by default
   (`crossSessionInbound: refuse` + deny `ListAgents` only; `SendMessage` kept for a session's own
   sub-agents). The plugin passes nothing — no agent-frontmatter `disallowedTools`, no kc

@@ -114,6 +114,7 @@ class RunDocs:
         if not reattach:
             ds["phases"] = self._undocumented(ds)
         diff_rows = self._write_doc_diffs(ds)
+        origin_lines = self._doc_origin_lines(branch)
         n = ds["run"]
         verdict_path = self._doc_verdict_path(n)
         try:
@@ -167,6 +168,7 @@ class RunDocs:
                     close_out_line=dispatch_line(self.report_path),
                     starts_line=self._starts_line(),
                     branch=branch, root=root, base_branch=base,
+                    origin_lines=origin_lines,
                     spec_root=self.spec_root,
                     spec_check=TOOLS_DIR / "spec_check.py",
                     spec_base=ds["spec_base"], verdict_path=verdict_path)

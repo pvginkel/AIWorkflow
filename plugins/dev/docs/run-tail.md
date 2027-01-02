@@ -524,6 +524,21 @@ records of Pilot's, and slice 069's round rebased the base, which broke its rang
 in no section. What is missing from the files is named in the dispatch, with why. They are redacted
 as the review's are (§ Slice review).
 
+**What origin holds that the docs are written without** is in the dispatch too, and the writer gets it
+as a fact: no base is moved for it, and nothing stops. The driver fetches each code repo of the slice
+first. In the primary repo the commits are counted against the doc branch, in any other against the base,
+which a doc edit there is committed on, and a repo that lacks none has no line. The line says
+
+- how many commits there are, up to which of origin's;
+- why the driver left them out: what came of the last time it set out to take origin there
+  (`origin_tried`), at a phase's start too, and how many came in after it; or that it takes none into
+  that repo, or has no try on record. It gives no reason it does not know;
+- which docs they changed: the project's doc plan first, which the writer executes, then every page of
+  Markdown, reStructuredText or AsciiDoc, 20 paths in all and the number of the rest.
+
+PilotApp slice 104 wrote its docs 52 commits behind, after three takes met a conflict in one test file.
+Origin had changed 28 doc files, the doc plan among them, and the writer found out by chance.
+
 A doc edit in the spec repo is checked by the writer itself, with the spec check over the files it
 changed there: that tree holds other runs' files, and a check over all of it never came back clean
 during a run (AnsibleSpecs slices 066, 071 and 073).
