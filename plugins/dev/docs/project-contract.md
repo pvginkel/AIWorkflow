@@ -403,6 +403,7 @@ Each runs through `sh -c` from the root of the repo that is pushed. Its output i
 | `DEV_PUSH_RANGE` | what the push carries, `<origin's commit>..<that commit>`, or the commit alone where origin has no such branch: an argument for `git log` |
 | `DEV_DELIVERY_DIR` | a folder of the command's own, for its files and logs: `<slice>/delivery/r<N>/<Repo>_<what>/` |
 | `DEV_FAILED_TESTS` | `follow` alone: the file for a red build's failing tests |
+| `DEV_FAILED_STAGES` | `follow` alone: the file for a red build's failed stages |
 
 **A command goes by these and never by the branch or the commit that is checked out.** In the fixes pass
 that is a branch of the pass's own, and the base has none of what goes out. Elsewhere the base can have a
@@ -453,6 +454,16 @@ it ran into the cap below.
 - **The list** has a test a line, by the names `DEV_RERUN_TESTS` takes
   ([§ 1](#the-tests-that-failed-optional)), every component's in the one file. Without it the red build
   goes to the test-fixer with the command's output.
+- **The failed stages** (optional) go into `DEV_FAILED_STAGES`, a name a line, whether there is a list of
+  tests or not. They tell two red builds apart where neither lists a test
+  ([run-delivery.md](run-delivery.md) § Delivery, *A red build*). The driver compares whole lines and
+  reads nothing in them:
+  - a stage has the same name in every build, with no number, commit or time in it;
+  - only what failed is named, and never a stage that holds it or one that was skipped or stopped over
+    it: one line in common makes two builds the same red;
+  - whatever else the command knows to be red, a second job say, is a name as good as a stage's;
+  - a build of which it knows no stage leaves no file, and the driver removes an earlier one first.
+  Without a stage, two builds that list no test are taken for the same red, as nothing says otherwise.
 - **The last lines are read by whoever has to act**: what asks about a build or a rollout quotes them. So
   they say what the command alone knows: that the stage runs the slice though a second job was red, or
   what gets a build going again.

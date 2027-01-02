@@ -21,6 +21,10 @@ from gate_commands import gate_cmd_key, is_test_cmd
 # by full runs. A name is the project's: the driver compares it with other
 # names and reads nothing in it.
 FAILED_TESTS_ENV = "DEV_FAILED_TESTS"
+# What a project's `follow` command has beside it (docs/project-contract.md §
+# `follow`): the file for the stages of a red build that failed, a name a line.
+# A build that lists no test is known by them (same_red.py).
+FAILED_STAGES_ENV = "DEV_FAILED_STAGES"
 RERUN_TESTS_ENV = "DEV_RERUN_TESTS"
 
 # The contract with a project whose phase gates run a selection of its tests,
@@ -73,6 +77,14 @@ def failed_tests_path(log_path: Path, component: str | None) -> Path:
     log_path = Path(log_path).absolute()
     named = f"_{component}" if component else ""
     return log_path.with_name(f"{log_path.stem}{named}_failed-tests.txt")
+
+
+def failed_stages_path(log_path: Path) -> Path:
+    """Where the `follow` command whose output goes to `log_path` names the
+    failed stages of a red build (FAILED_STAGES_ENV), beside that log. Read as
+    a list of tests is (`read_failed_tests`)."""
+    log_path = Path(log_path).absolute()
+    return log_path.with_name(f"{log_path.stem}_failed-stages.txt")
 
 
 def failed_tests_env(argv: Sequence[str], log_path: Path,

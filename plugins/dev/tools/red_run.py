@@ -8,7 +8,7 @@ own, and a red no fixer may take, becomes a red phase, which the driver appends
 to the plan as it appends a split phase; what is older than the slice, or
 nobody could place, is noted on the commit it was red on, with a close-out
 entry that asks for its card; and a row red again after its red phase is the
-operator's question.
+operator's question. Which red is the same one again, same_red.py says.
 
 Everything here takes the `RunLoop` it works for as `loop`, and reaches the
 driver through its methods alone: run_loop.py runs as `__main__`, and a module
@@ -26,6 +26,7 @@ from pathlib import Path
 
 import over_a_stop
 import project_command
+import same_red
 from close_out_store import ReportError, find_by_headline
 from loop_errors import Bailout
 from sweep_prompts import (
@@ -89,11 +90,6 @@ def home(row: dict) -> str:
     own, but for a component whose files another repo holds (`held`,
     `RunLoop._held_elsewhere`)."""
     return row.get("held") or row["repo"]
-
-
-def key(row: dict) -> tuple[str, str, str]:
-    """What makes two red rows of two runs the same row."""
-    return row["repo"], row["component"], row["verb"]
 
 
 def passed_again(row: dict) -> bool:
@@ -163,9 +159,17 @@ def phase(state: dict, phase_id: str) -> dict | None:
 
 
 def phases_for(state: dict, row: dict) -> list[str]:
-    """The red phases this row had, in the order they were appended."""
+    """The red phases this red had (`same_red.same`), in the order they were
+    appended."""
     return [pid for pid, rec in phases(state).items()
-            if key(row) in map(key, rec["rows"])]
+            if any(same_red.same(had, row) for had in rec["rows"])]
+
+
+def beside(state: dict, row: dict, ids: list[str]) -> str:
+    """What the red phases `ids`, which `row` had, leave to be said of it
+    (`same_red.beside`)."""
+    return same_red.beside([had for pid, rec in phases(state).items() if pid in ids
+                            for had in rec["rows"] if same_red.same(had, row)], row)
 
 
 def spent(state: dict, n: int) -> bool:
@@ -208,10 +212,14 @@ def answered(loop, sweep: dict, row: dict) -> bool:
     so that the resume is their answer: one further phase, since `Go on` is a
     ruling and leaves no red. A commit since the question makes it another
     red, the operator's own fix or a phase they added to the plan; but not one
-    in a shared repo, where other sessions commit too."""
+    in a shared repo, where other sessions commit too. An answer on a build's
+    red is of that build alone: the next one can be red on something else."""
     asked = loop.state.get("red_question") or {}
     was = asked.get("commits") or {}
-    return list(key(row)) in (asked.get("rows") or []) and all(
+    if ("build" in row or asked.get("build")) \
+            and asked.get("sweep") != sweep["run"]:
+        return False
+    return list(same_red.key(row)) in (asked.get("rows") or []) and all(
         was.get(repo) == sha or loop._is_shared(Path(repo))
         for repo, sha in sweep["commits"].items())
 
@@ -274,7 +282,7 @@ def answer(loop) -> bool:
     if not sweep or asked.get("sweep") != sweep["run"]:
         return False
     rows = [row for row in loop._sweep_reds(sweep)
-            if list(key(row)) in asked["rows"]]
+            if list(same_red.key(row)) in asked["rows"]]
     moved = loop._moved_since_sweep(loop._sweep_heads(loop._sweep_targets()))
     if not rows or not all(loop._is_shared(Path(repo)) for repo in moved):
         return False
@@ -566,7 +574,7 @@ def plan(loop, n: int, rows: list[dict]) -> None:
             "repo": row["repo"], "component": row["component"],
             "verb": row["verb"], "evidence": evidence, "measured": measured,
             "fixer": fixer_said(rec, n) if rec else None,
-            "after": phases_for(loop.state, row)})
+            "on": same_red.red_on(row), "after": phases_for(loop.state, row)})
     held = loop.state.setdefault("red_phases", {})
     owed = {rec["target"]: rec for rec in held.values()
             if rec["sweep"] == n and not rec["appended"]}
@@ -634,8 +642,9 @@ def section(loop, pid: str, rec: dict, text: str, planned: list) -> str:
         if row["after"]:
             lines.append(
                 f"- {phases_said(row['after'])} before this one, and it is "
-                "red again. The operator funded this phase: their words are "
-                "in this plan's requirements and rulings.")
+                f"red again.{beside(loop.state, row, row['after'])} The "
+                "operator funded this phase: their words are in this plan's "
+                "requirements and rulings.")
     if skills:
         lines += ["", "The slice's phases on this Target name "
                   + ", ".join(f"`{name}`" for name in skills) + "."]
@@ -704,6 +713,7 @@ class Asked:
         self.name, self.target = f"{suite(row)} {row['verb']}", phase_target(loop, row)
         self.ids = phases_for(loop.state, row)
         self.had = phases_said(self.ids) if self.ids else "The test-fixer took it"
+        self.beside = beside(loop.state, row, self.ids)
         self.ruled = loop._row_ruled(row)
         self.again = ("every suite again" if loop._ran_whole()
                       else "the full test run again")
@@ -739,7 +749,8 @@ class Asked:
         return (f"`{cmd}` fails on the slice's tree. {self.had}, and "
                 + (f"{'the run after it' if self.full else self.run} is red on "
                    "it again" if self.ids else "it is not settled")
-                + f". I recommend one {'further ' if self.ids else ''}phase: going "
+                + f".{self.beside} I recommend one "
+                f"{'further ' if self.ids else ''}phase: going "
                 "on sends the slice out with this command red.")
 
     def ask(self) -> dict:
@@ -784,6 +795,7 @@ class Asked:
                    "tree" if self.passed else
                    f"red again in {self.run}" if self.ids
                    else f"still red in {self.run}")
+                + (f".{self.beside}".rstrip(".") if self.beside else "")
                 + (f". {self.measured}" if self.measured else "")
                 + f" (output: {self.row.get('log')}). `Go on` is the ruling `- accept "
                   f"{self.ruled} {self.row['verb']} — <their words>`")
@@ -811,8 +823,10 @@ def ask(loop, sweep: dict, rows: list[dict]) -> None:
              + ", ".join(f"{suite(row)} {row['verb']}" for row in rows)
              + (" red again after its red phase" if again
                 else " red after the test-fixer's round"))
-    loop.state["red_question"] = {"sweep": n, "commits": sweep["commits"],
-                                  "rows": [list(key(row)) for row in rows]}
+    loop.state["red_question"] = {
+        "sweep": n, "commits": sweep["commits"],
+        "rows": [list(same_red.key(row)) for row in rows],
+        **({"build": True} if any("build" in row for row in rows) else {})}
     raise Bailout(
         "red_question", question=True, asks=asks,
         details=f"{said[0].upper()}{said[1:]} is red on a command "

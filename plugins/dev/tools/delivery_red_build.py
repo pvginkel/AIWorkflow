@@ -10,6 +10,7 @@ from pathlib import Path
 
 import delivery_rollouts
 import red_run
+import same_red
 from delivery_gate import _keep_run, _looked_at_again
 from delivery_order import _plan_order
 from delivery_record import ACCEPTED, BY_AGENT, RED, SETTLED, _merged, _push_of, _rounds
@@ -77,13 +78,14 @@ def _build_red(loop, rnd: dict, root: Path, row: dict,
     A red the operator's ruling accepts lets the round go on. One that is
     noted does not: the build deployed nothing, and nothing is left to push
     that would start another, so it is the operator's question
-    (`delivery_red`). So is a suite red in a second build of the same code
-    after its red phase: that phase found nothing to change in this repo, and
-    a second would find no more. One that shows first in that second build
-    still gets its fixer and its phase. The resume follows the same commit
-    afresh, and where it is still red with nothing merged since, the operator
-    wants it built again (`_build_again`), but for a repo the plan came to hold
-    over the stop, whose push would not go out: they are asked again.
+    (`delivery_red`). So is a red that comes back in a second build of the same
+    code after its red phase: that phase found nothing to change in this repo,
+    and a second would find no more. Another red in that second build
+    (`same_red.same`) still gets its fixer and its phase. The resume follows
+    the same commit afresh, and where it is still red with nothing merged
+    since, the operator wants it built again (`_build_again`), but for a repo
+    the plan came to hold over the stop, whose push would not go out: they are
+    asked again.
 
     Where every repo stood as the build was found red is kept on its push
     (`stood`): what comes into another one after that can be its fix
@@ -132,12 +134,29 @@ def _build_red(loop, rnd: dict, root: Path, row: dict,
     row["asks"] = True
     delivery_rollouts._ended(loop, row, RED)
     try:
-        road.ask_build(loop, name, root, row, rows, any(
-            _asked(loop, other) and other["commit"] != row["commit"]
-            for other in before))       # a later look is no second build
+        road.ask_build(loop, name, root, row, rows, _came_back(
+            [_red_rows(loop, other) for other in before
+             if _asked(loop, other) and other["commit"] != row["commit"]],
+            rows))                      # a later look is no second build
     except Bailout:
         _asks(loop, row)
         raise
+
+
+# What a build is red on beside one of the very same code that the run stopped
+# on before it (`_came_back`).
+SAME, OTHER = "same", "other"
+OTHER_BEFORE = ("A build of the same code before this one was red on something "
+                "else, so this red is a new one. ")
+
+
+def _came_back(before: list[list[dict]], rows: list[dict]) -> str | None:
+    """Whether one of `rows`, the reds of a build, is one of the builds
+    `before` it had, each given by its rows: SAME, or OTHER. None where there
+    is no build before it."""
+    return None if not before else SAME if any(
+        same_red.same(had, row) for was in before for had in was
+        for row in rows) else OTHER
 
 
 def _tree(loop, root: Path, row: dict) -> str:
@@ -149,9 +168,14 @@ def _tree(loop, root: Path, row: dict) -> str:
 def _waived(loop, push: dict) -> bool:
     """Whether the plan's rulings accept by now every red of `push`'s build,
     which stopped the run: the operator answered with one."""
-    rows = [row for rnd in _rounds(loop) for run in rnd["reds"]
-            if _push_of(rnd, run) is push for row in run["results"]]
+    rows = _red_rows(loop, push)
     return bool(rows) and all(loop._build_accepted(row) for row in rows)
+
+
+def _red_rows(loop, push: dict) -> list[dict]:
+    """The rows that the red of `push`'s build was routed by."""
+    return [row for rnd in _rounds(loop) for run in rnd["reds"]
+            if _push_of(rnd, run) is push for row in run["results"]]
 
 
 def _build_again(loop, root: Path, push: dict) -> None:
@@ -231,10 +255,10 @@ BUILD_AGAIN = {
 
 
 def _ask_build(loop, name: str, root: Path, row: dict, rows: list[dict],
-               rebuilt: bool) -> None:
-    """Stop the run on a red build nobody settled (exit 4), `rebuilt` where
-    the run stopped on a build of this very code before. The
-    recommendation is another build until one came out red as well, but where
+               came_back: str | None) -> None:
+    """Stop the run on a red build nobody settled (exit 4), `came_back` where
+    the run stopped on a build of this very code before (`_came_back`). The
+    recommendation is another build until the red came back in one, but where
     the tests are red here and no phase has looked at them: a phase that
     changed nothing here found nothing, or put its fix in another repo, and
     neither has had a build since."""
@@ -254,12 +278,15 @@ def _ask_build(loop, name: str, root: Path, row: dict, rows: list[dict],
             + (f"; of {', '.join(others)}, {unsettled}" if others else "")
             + f", and nothing more is left to push in {root.name}" if phased
             else unsettled[0].upper() + unsettled[1:])
+    left = "".join(red_run.beside(loop.state, r, had[red_run.suite(r)])
+                   for r in rows)
     if str(root) in loop._held_roots():
         done += (". The plan holds that repo by now, so no build can be "
                  "started there: lift the hold to have one")
     fix, build = "Fix it in this slice", BUILD_AGAIN["label"]
     why = ("I recommend fixing it here: a second build of the same code was "
-           "red, so a third would most likely be as well." if rebuilt else
+           "red on it too, so a third would most likely be as well."
+           if came_back == SAME else
            "I recommend another build of the same commit: it has had none "
            "since that phase." if phased else
            "I recommend fixing it here all the same: the tests are red in this "
@@ -278,7 +305,8 @@ def _ask_build(loop, name: str, root: Path, row: dict, rows: list[dict],
                         f"{root.name}",
             "body": "\n\n".join([
                 f"The build of `{row['commit'][:12]}` is red on {suites}. "
-                f"{done}. {why}",
+                f"{done}.{left} "
+                f"{OTHER_BEFORE if came_back == OTHER else ''}{why}",
                 *body]),
             "options": [
                 BUILD_AGAIN,
@@ -288,5 +316,5 @@ def _ask_build(loop, name: str, root: Path, row: dict, rows: list[dict],
                 {"label": "Stop the slice",
                  "line": "The run stays stopped here. The push is on origin, "
                          "and its build red."}],
-            "recommend": fix if rebuilt or (here and not phased)
+            "recommend": fix if came_back == SAME or (here and not phased)
             else build}])

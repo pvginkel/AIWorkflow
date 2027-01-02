@@ -12,6 +12,7 @@ from pathlib import Path
 
 import owed
 import red_run
+import same_red
 from close_out_text import _join
 from failed_tests import RERUN_TESTS_CAP, failed_tests_path, read_failed_tests
 from gate_commands import _ticked, component_gate_argv
@@ -29,6 +30,7 @@ from sweep_prompts import (
     FIXER_BUILD_AGAIN_GREEN,
     FIXER_BUILD_AGAIN_RED,
     FIXER_BUILD_OPENING,
+    FIXER_BUILD_PER,
     FIXER_BUILD_UNLISTED,
     FIXER_BUILD_UNSETTLED,
     FIXER_BUILD_WENT,
@@ -75,7 +77,9 @@ class RunSweepFixer:
         """The record of the test-fixer's round on this row's suite
         (`_fix_sweep_red`), or None: one per suite per run, and one more for
         the gate and for the build of each round of Delivery, which the row's
-        `delivery` names. The last one, where a red that was noted had another
+        `delivery` names. Of the builds of a round each red has one of its own,
+        since the next build can be red on something else (`same_red.same`).
+        The last one, where a red that was noted had another
         (`red_run.course`). It has no `as`
         until its round is over. A round that stopped the run `blocked` is not
         the suite's one: what blocked it was outside the tree, and the red the
@@ -87,6 +91,7 @@ class RunSweepFixer:
                      and (rec.get("repo"), rec.get("component"))
                      == (row["repo"], row["component"])
                      and rec.get("delivery") == row.get("delivery")
+                     and same_red.same({**rec, "verb": row["verb"]}, row)
                      and rec.get("as") != "blocked"), None)
 
     def _fix_sweep_red(self, n: int | str, row: dict, rec: dict | None,
@@ -108,7 +113,8 @@ class RunSweepFixer:
 
         The record is one of `base_dispatches`, on disk before the round:
         `sweep`, `repo`, `component`, the `tests` the sweep's run listed,
-        `head_before`, and for a red of Delivery's its row's `delivery`; for a
+        `head_before`, for a red of Delivery's its row's `delivery`, and for a
+        build's what it is red `on` (`same_red.red_on`); for a
         `blocked` one, `settled`, what `_check_fixer` made of it, before the
         gate runs once more; then what `_check_fixer` returns; `placed` and
         `target`, where the verdict put the red and its fix, each null where
@@ -193,7 +199,8 @@ class RunSweepFixer:
                 component=row["component"], tests=tests,
                 head_before=self.git("rev-parse", "HEAD", root=root),
                 **({} if isinstance(n, int)
-                   else {"delivery": row["delivery"]})), None
+                   else {"delivery": row["delivery"]}),
+                **({"on": same_red.red_on(row)} if "build" in row else {})), None
         ruled = self._ruled_fixer(rec["round"])
         if ruled is None and not self._to_finish("test-fixer"):
             # No session of the round got to work: a commit that stands
@@ -399,5 +406,6 @@ class RunSweepFixer:
                     again=FIXER_AGAIN_EVERY if whole else FIXER_AGAIN_APPS,
                     **facts),
                 "mine": mine,
-                "per": ("round of the delivery" if row.get("delivery")
+                "per": (FIXER_BUILD_PER if build else
+                        "round of the delivery" if row.get("delivery")
                         else "run")}

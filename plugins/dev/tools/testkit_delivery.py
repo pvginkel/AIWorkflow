@@ -260,12 +260,14 @@ def door(*args, **kw):
         yield Door(tmp, *args, **kw)
 
 
-def lists_red(*tests, commit=None):
-    """A `follow` that finds the build red on `tests`."""
+def lists_red(*tests, stages=()):
+    """A `follow` that finds the build red on `tests`, in `stages`."""
     def ends(loop, env, log_path):
-        if tests:
-            Path(env["DEV_FAILED_TESTS"]).write_text(
-                "".join(f"{name}\n" for name in tests))
+        for names, key in ((tests, "DEV_FAILED_TESTS"),
+                           (stages, "DEV_FAILED_STAGES")):
+            if names:
+                Path(env[key]).write_text(
+                    "".join(f"{name}\n" for name in names))
         return 1
     return ends
 
@@ -368,7 +370,7 @@ class BuildLoop(DoorLoop):
         return 1 if reds else 0
 
 
-T1, T2 = "a.spec › adds", "b.spec › sorts"
+T1, T2, T3 = "a.spec › adds", "b.spec › sorts", "c.spec › waits"
 
 
 def dies_unasked(mark="asks"):

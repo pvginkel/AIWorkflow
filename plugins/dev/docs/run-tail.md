@@ -278,7 +278,8 @@ the row's component.
   of its own.
 
 **One red phase per red row per run.** A row red again after it stops the run with a question
-(`red_question`, exit 4), an ask a row. Where the red is measured by then makes no exception: the
+(`red_question`, exit 4), an ask a row. A row of a build is red again only on what the build named
+before ([run-delivery.md](run-delivery.md) § Delivery, *A red build*). Where the red is measured by then makes no exception: the
 driver's one run on the commit before the slice can be red by chance, and the test the phase was for
 would go out noted. The document says what each answer does.
 

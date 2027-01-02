@@ -159,6 +159,14 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   went out with a new test that failed in 1 of 5 runs, and mending that took a card, a session and a build
   of its own. A flake that only ever passed is still an accepted risk, by the ruling on a test-result
   cache below.
+- **A build's red is the same one again by what it is red on** (2027-01-01): "a build's red is compared by
+  its failed tests, or by its failed stage where it names none, before the run says that a phase was
+  appended for it, in the ask and in the new phase's section of plan.md alike. A different red gets its own
+  test-fixer round, and its phase the failing test's component as Target. The ask links the log of the run
+  that ran those tests, not that of the first green component." The ground: three red builds in a row on
+  PilotApp's slice 108, an image and two flaky tests. From the second on the run stopped, each time after
+  half an hour of building, to say that its phase had not fixed "it". Reds of the full test run
+  and of the gate before the push are still compared with one another by their suite.
 - **Cross-session messaging in headless sessions is kc's switch**, off by default
   (`crossSessionInbound: refuse` + deny `ListAgents` only; `SendMessage` kept for a session's own
   sub-agents). The plugin passes nothing — no agent-frontmatter `disallowedTools`, no kc

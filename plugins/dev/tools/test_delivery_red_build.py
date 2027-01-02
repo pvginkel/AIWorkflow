@@ -70,7 +70,8 @@ def test_a_red_build_a_fixer_settles_is_pushed_and_built_again():
             in said
         assert "went red in the build on 1 test" in said
         assert "pushes it and follows its build" in said
-        assert "one such round a round of the delivery" in said
+        assert "one such round a red, however many builds this round of the " \
+            "delivery makes" in said
 
 
 def test_a_red_build_the_slice_made_is_a_red_phase_with_the_lease_let_go():

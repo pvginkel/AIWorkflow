@@ -16,7 +16,7 @@ import delivery_gate
 import delivery_repos
 import loop_basics
 import owed
-from failed_tests import failed_tests_env
+from failed_tests import FAILED_STAGES_ENV, failed_stages_path, failed_tests_env
 from gate_commands import REPO_GATE_ARGV
 from loop_halts import halt_requested
 from run_questions import check_results
@@ -44,10 +44,14 @@ class RunDelivery:
         return delivery_commands.execute(self, cmd, cwd, env, log_path, halt_where)
 
     @staticmethod
-    def _delivery_tests(log_path: Path) -> dict[str, str]:
-        """The variable that names the file a red build's failing tests go
-        into, that file removed first (`failed_tests_env`)."""
-        return failed_tests_env(REPO_GATE_ARGV, log_path) or {}
+    def _build_lists(log_path: Path) -> dict[str, str]:
+        """The variables that name the files a red build's failing tests and
+        its failed stages go into, both files removed first
+        (`failed_tests_env`)."""
+        stages = failed_stages_path(log_path)
+        stages.unlink(missing_ok=True)
+        return {**(failed_tests_env(REPO_GATE_ARGV, log_path) or {}),
+                FAILED_STAGES_ENV: str(stages)}
 
     @staticmethod
     def _now() -> str:

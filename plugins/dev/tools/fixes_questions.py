@@ -265,18 +265,19 @@ def _left_beside(fx: dict, key: str) -> list[str]:
 
 
 def _ask_build(loop, name: str, root: Path, row: dict, rows: list[dict],
-               rebuilt: bool) -> None:
-    """The stop on a red build. The recommendation is another build until one
-    came out red as well, or the tests are red here too: then a card, since the
-    pass has no phase that fixes it."""
+               came_back: str | None) -> None:
+    """The stop on a red build. The recommendation is another build until the
+    red came back in one (`delivery_red_build._came_back`), or the tests are
+    red here too: then a card, since the pass has no phase that fixes it."""
     fx = loop.state["fixes"]
     _read(loop, fx)
     fx["asked_on"] = [row["repo"], row["commit"]]
     here = [r for r in rows if r["component"]]
     body, details, fixer = delivery_red_build._build_facts(loop, name, rows)
     go_on, build = "Go on", delivery_red_build.BUILD_AGAIN["label"]
+    again = came_back == delivery_red_build.SAME
     why = ("I recommend a card for it: a second build of the same code was "
-           "red, so a third would most likely be as well." if rebuilt else
+           "red on it too, so a third would most likely be as well." if again else
            "I recommend a card for it: the tests are red in this environment "
            "too, so another build would most likely be red as well."
            if here else delivery_red_build._why_again(rows[0]))
@@ -294,14 +295,16 @@ def _ask_build(loop, name: str, root: Path, row: dict, rows: list[dict],
                 f"`{row['commit'][:12]}` is red on "
                 f"{', '.join(red_run.suite(r) for r in rows)}."
                 + (" The test-fixer did not settle it." if fixer else "")
-                + f" {why}", *_left_beside(fx, str(root)), *body]),
+                + " " + (delivery_red_build.OTHER_BEFORE
+                         if came_back == delivery_red_build.OTHER else "")
+                + why, *_left_beside(fx, str(root)), *body]),
             "options": [
                 delivery_red_build.BUILD_AGAIN,
                 {"label": go_on,
                  "line": "The fixes stay on origin with their build red, and "
                          "the red is filed as a card." + _behind(loop, fx)},
                 *([_leave(loop, fx)] if _waiting(loop) else ())],
-            "recommend": go_on if rebuilt or here else build}])
+            "recommend": go_on if again or here else build}])
 
 
 def _ask_rollout(loop, fx: dict, row: dict) -> None:

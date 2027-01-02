@@ -43,6 +43,7 @@ import pilot_steps
 import push_ask
 import red_run
 import run_tail
+import same_red
 from delivery_checks import _as_read, _checks, _hold
 from delivery_gate import _gate_red, _ruled
 from delivery_push import _send
@@ -277,7 +278,7 @@ def _answered(loop, rnd: dict) -> bool:
         return False
     run = next((r for r in rnd["reds"] if r["run"] == asked["sweep"]), None)
     rows = [row for row in (run or {}).get("results") or ()
-            if list(red_run.key(row)) in asked["rows"] and not _ruled(loop, row)]
+            if list(same_red.key(row)) in asked["rows"] and not _ruled(loop, row)]
     now = {**(run or {}), "commits": loop._sweep_heads(
         [Path(repo) for repo in (run or {}).get("commits") or ()])}
     push = _push_of(rnd, run) if run else None

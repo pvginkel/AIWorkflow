@@ -146,6 +146,8 @@ else: its methods are those of the classes it inherits, each in a module of its 
 - `run_sweep_fixer.py` — the test-fixer's round on a red suite
 - `red_run.py` — the road of each red: the test-fixer, a red phase, a noted card, the operator's
   question
+- `same_red.py` — which red is the same one again: a build's by the tests or the stages it named, any
+  other by its suite
 
 **The slice review:**
 

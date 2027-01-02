@@ -4,6 +4,37 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2027-01-02 — A red build is held against the one before it by what it is red on (v0.11.9, AIWF-444)
+
+A suite that is red again after its red phase is the operator's question. A build mostly has one row with
+no component, since its failing tests pass when the driver runs them alone. So an image that did not build
+and a flaky test counted as the same red. PilotApp slice 108 had three red builds in a row, each on
+something else. From the second on the run said that "P8 was appended for it" and that the build "is red on
+it again", and it stopped for an answer each time, after half an hour of building. No test-fixer had looked
+at the new red. The operator ruled the change on 2027-01-01.
+
+- **Two builds are red on the same thing where they share a failed test,** or a failed stage where neither
+  listed a test. A build that lists its tests and one that lists none are two reds. The red of a full test
+  run, or of the gate before the push, is held against a build's the same way.
+- **Another red gets its own round of the test-fixer and its own phase,** also in the second build of one
+  round of Delivery, and in another build of the same code. That build is then no proof that the first red
+  came back, and the question says so.
+- **Where part of a red is new, the question and the phase name what no phase was for.** Where neither build
+  named a test or a stage they count as one red, as before, and both say that nothing shows it.
+- **The phase's Target is the failing test's component,** also where the test passes here. Where the listed
+  tests ran in two components it is the repository, as before.
+- **The question links the run of each component that ran the tests,** and no run that had none of them.
+- **An answer on a build's red funds a phase for that build's red alone.**
+- **The fixes pass goes by the same rule** for the test-fixer's round and for what its question recommends.
+- **A run that an older version began goes on.** What it kept of a red is compared by the suite, as it was.
+
+**What a project changes:** nothing has to. A `follow` command can name the failed stages of a red build in
+the file that `DEV_FAILED_STAGES` gives, one a line. Without them, two builds that list no test are the same
+red.
+
+`project-contract.md` § `follow` has the variable, `run-delivery.md` § Delivery the rule, and `same_red.py`
+is the new module.
+
 ## 2027-01-02 — A phase's measured red is fixed, though the gate is green on the resume (v0.11.8, AIWF-448)
 
 A red phase gate is measured, and a red of the phase's own goes to the test-fixer. A resume runs the gate

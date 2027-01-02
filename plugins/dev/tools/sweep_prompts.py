@@ -223,6 +223,7 @@ FIXER_BUILD_UNSETTLED = """\
 A red you leave unsettled as `in_slice` becomes a phase of the slice. One you
 leave `before_slice` or `unplaced` goes into the close-out report as a card
 request, and the operator is asked about the build."""
+FIXER_BUILD_PER = "red, however many builds this round of\nthe delivery makes"
 FIXER_BUILD_AFTER = ("The driver gates\nyour commit, pushes it and follows "
                      "its build, so do not run a suite whole yourself")
 
@@ -428,5 +429,5 @@ RED_FIX_AGAIN_EVERY = "every suite again"
 RED_FIX_AGAIN_APPS = "the full test run again"
 RED_FIX_AFTER_DELIVERY = """\
 Once this phase has merged it is reviewed, and the driver gates, pushes and
-builds the slice again. A command of the section still red then goes to the
+builds the slice again. A red of the section that comes back then goes to the
 operator, not to a second phase."""

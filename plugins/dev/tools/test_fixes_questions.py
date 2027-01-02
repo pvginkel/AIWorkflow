@@ -15,7 +15,7 @@ import close_out_edits  # noqa: E402
 import close_out_store  # noqa: E402
 import delivery_checks  # noqa: E402
 import kc_environment  # noqa: E402
-from testkit_delivery import FOLLOW, SCAN, T1, fixer, fixes, lists_red  # noqa: E402
+from testkit_delivery import FOLLOW, SCAN, T1, T2, fixer, fixes, lists_red  # noqa: E402
 from testkit_fixes import FIXES, doing  # noqa: E402
 from testkit_fixes_delivery import (  # noqa: E402
     AGAIN,
@@ -265,6 +265,21 @@ def test_a_second_red_build_of_the_same_code_is_worth_no_third():
         assert p.delivers(answer=("go-on", "card it")) == {"B1": "landed"}
         assert not p.steps
         assert "its build red, and gone on over" in p.did("B1")
+
+
+def test_a_second_build_red_on_something_else_is_worth_a_third():
+    """The test-fixer looks at that red first, and the question says that it is
+    a new one."""
+    red = {"script": [fixer("issues", "unplaced")]}
+    for then, went in ((T2, AGAIN), (T1, GO)):
+        with fixing(commands={FOLLOW: [lists_red(T1)]}, **red) as p:
+            p.stops(4, "delivery_red")
+            p.stops(4, "delivery_red", commands={
+                FOLLOW: [lists_red(T1), lists_red(then)]}, **red)
+            assert p.r.did.count("test-fixer") == 1
+            assert p.ask["recommend"] == went
+            assert ("was red on something else, so this red is a new one" in
+                    flat(p.ask["body"])) is (then == T2)
 
 
 def test_going_on_over_a_red_build_pushes_the_repo_behind_it():

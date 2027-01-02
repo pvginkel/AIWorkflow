@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import red_run
+import same_red
 from gate_commands import GATE_OUTCOME_LABELS, sweep_row_outcome
 from run_sweep_merge import AppsAgain
 
@@ -135,7 +135,7 @@ class RunSweepCourse:
         the command now (`_earlier_green`). None for any other, which runs."""
         key = (str(root), component, verb)
         row = next((row for row in sweep.halted.get("rows") or ()
-                    if red_run.key(row) == key), None)
+                    if same_red.key(row) == key), None)
         if row is None or not (sweep_row_outcome(row) == "red"
                                or (green or {}).get("run") == sweep.name):
             return None

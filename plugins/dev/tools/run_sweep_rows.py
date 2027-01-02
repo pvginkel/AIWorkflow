@@ -10,6 +10,7 @@ from pathlib import Path
 
 import kc_environment
 import red_run
+import same_red
 from close_out_text import _join
 from failed_tests import failed_tests_path
 from gate_commands import GATE_OUTCOME_LABELS, ROOT_COMPONENT, sweep_row_outcome
@@ -263,6 +264,12 @@ class RunSweepRows:
                 lines.append("- the tests it listed as red: "
                              f"{_ticked_some(build['tests'])}, in "
                              f"{failed_tests_path(Path(row['log']), None)}")
+            if build.get("stages"):
+                lines.append("- the stages it named as failed: "
+                             f"{_ticked_some(build['stages'])}")
+            lines += [f"- those tests alone here, in `{ran['component']}`, "
+                      f"{ran['tests']} passed: {ran['log']}"
+                      for ran in build.get("ran") or ()]
         elif row.get("delivery") and listed(row["log"]).is_file():
             lines.append(f"- the tests it listed as red: {listed(row['log'])}")
         alone = rerun.get("alone")
@@ -273,7 +280,7 @@ class RunSweepRows:
         if alone:
             lines.append("- those tests alone, none red again: "
                          f"{alone['log']}")
-        if rerun.get("log"):
+        if rerun.get("log") and not (build or {}).get("ran"):
             what = "those tests alone here" if build else "its re-run"
             lines.append(f"- {what} ({rerun_mark(row)}): {rerun['log']}"
                          + (f", its reds in {listed(rerun['log'])}"
@@ -333,11 +340,17 @@ class RunSweepRows:
     def _row_target(self, row: dict) -> str:
         """A sweep row's component as a plan's `Target:` names it: by its name
         where that resolves to it, else the path of its repo, whose own gate
-        holds it. A build's red that no component showed is the whole
-        repo's, and one of a component whose files another repo holds is that
+        holds it. A build's red that no component showed is that of the one
+        component that ran its tests here (`same_red.ran_in`), else the whole
+        repo's: a phase has one Target, and its gate takes in what it changed
+        elsewhere. One of a component whose files another repo holds is that
         repo's."""
-        if row.get("held"):
-            return self._path_target(Path(row["held"]).resolve())
+        held = row.get("held")
+        if ran := same_red.ran_in(row):
+            row = {**row, "component": ran}
+            held = self._held_elsewhere(Path(row["repo"])).get(ran)
+        if held:
+            return self._path_target(Path(held).resolve())
         return self._row_name(row)
 
     def _row_name(self, row: dict, ruled: bool = False) -> str:

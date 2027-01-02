@@ -147,6 +147,26 @@ def test_a_listed_test_nothing_here_ran_did_not_pass():
         assert row["build"]["why"] == why and not red_run.passed_again(row)
 
 
+def test_the_components_that_ran_a_builds_tests_are_kept_with_their_logs():
+    """The link was to the first one's that was green, which had none of them
+    (AIWF-444)."""
+    [row], _ = build_rows({"app": ("green", [], 0), "site": ("green", None, 9),
+                           "web": ("green", [], 1)}, T1)
+    [ran] = row["build"]["ran"]
+    assert (ran["component"], ran["tests"]) == ("web", 1)
+    assert Path(ran["log"]).name == "App_web_test.log" == Path(
+        row["rerun"]["log"]).name
+    assert row["build"]["stages"] == []
+    # those that ran fewer than it listed too, and none of a red that shows
+    [row], _ = build_rows({"app": ("green", [], 1), "web": ("green", [], 0)},
+                          T1, T2)
+    assert [ran["component"] for ran in row["build"]["ran"]] == ["app"]
+    assert "rerun" not in row
+    [row], _ = build_rows({"app": ("green", [], 1), "web": ("red", [T2], 1)},
+                          T1, T2)
+    assert row["component"] == "web" and "ran" not in row["build"]
+
+
 def test_a_suite_the_plan_waives_is_not_run_for_a_build():
     waived = "## Driver rulings\n\n- gate web — none — its stage is gone"
     [row], did = build_rows({"app": ("green", [], 1), "web": ("red", [T2], 1)},

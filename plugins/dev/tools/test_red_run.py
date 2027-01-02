@@ -510,7 +510,7 @@ def test_it_never_imports_the_driver():
                              [n.module] if isinstance(n, ast.ImportFrom)
                              else [])}
     assert imported == {"pathlib", "close_out_store", "loop_errors", "over_a_stop",
-                        "project_command", "sweep_prompts"}
+                        "project_command", "same_red", "sweep_prompts"}
 
 
 def test_no_text_of_a_run_is_read_as_a_full_test_run():

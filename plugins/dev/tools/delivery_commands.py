@@ -16,7 +16,7 @@ from project_command import DIR_ENV
 # What a delivery command's environment holds beside the driver's own
 # (docs/project-contract.md § Delivery), and DIR_ENV. A `follow` command gets
 # the file for a red build's failing tests too, under the name every gate's test
-# command has it by (`RunLoop._delivery_tests`).
+# command has it by, and one for its failed stages (`RunLoop._build_lists`).
 PROJECT_ENV = "DEV_PROJECT_ROOT"
 REPO_ENV = "DEV_PUSH_REPO"
 BRANCH_ENV = "DEV_PUSH_BRANCH"
@@ -43,7 +43,7 @@ def _command(loop, rnd: dict, root: Path, base: str, ends: tuple, what: str,
     dir}, `exit` None for one ended at COMMAND_TIMEOUT. Its output is
     `delivery/r<N>/<Repo>_<what>.log` in the slice folder, a second run's
     `…_2.log`, and the folder of that name is the command's own. Given
-    `lists`, it has the file for a red build's failing tests as well. Given
+    `lists`, it has the files for what a red build is red on as well. Given
     `halts`, Pilot's halt ends it: a `follow` only reads, and can be started
     again. Given `on`, the row of the push it makes, it is on record there as
     `cut` while it runs: a stop leaves its log and its files named."""
@@ -59,7 +59,7 @@ def _command(loop, rnd: dict, root: Path, base: str, ends: tuple, what: str,
     env = {PROJECT_ENV: str(loop.repo_root), REPO_ENV: str(root),
            BRANCH_ENV: base, COMMIT_ENV: head,
            RANGE_ENV: f"{tip}..{head}" if tip else head, DIR_ENV: str(own),
-           **(loop._delivery_tests(log_path) if lists else {})}
+           **(loop._build_lists(log_path) if lists else {})}
     ran = {"cmd": cmd, "exit": None, "log": str(log_path), "dir": str(own)}
     if on is not None:
         on[what] = {**ran, "cut": True}

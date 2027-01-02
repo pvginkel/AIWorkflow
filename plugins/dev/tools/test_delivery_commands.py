@@ -50,15 +50,28 @@ def test_a_command_runs_in_its_repo_with_the_push_in_its_environment():
                                        strict=True):
             own = folder / f"App_{what}"
             assert cwd == d.app and own.is_dir()
-            tests = env.pop("DEV_FAILED_TESTS", None)
+            tests, stages = (env.pop(f"DEV_FAILED_{of}", None)
+                             for of in ("TESTS", "STAGES"))
             assert env == {
                 "DEV_PROJECT_ROOT": str(d.app), "DEV_PUSH_REPO": str(d.app),
                 "DEV_PUSH_BRANCH": "main", "DEV_PUSH_COMMIT": head,
                 "DEV_PUSH_RANGE": f"{d.start[d.app]}..{head}",
                 "DEV_DELIVERY_DIR": str(own)}
-            assert tests == (str(folder / "App_follow_failed-tests.txt")
-                             if what == "follow" else None)
+            assert (tests, stages) == ((
+                str(folder / "App_follow_failed-tests.txt"),
+                str(folder / "App_follow_failed-stages.txt"))
+                if what == "follow" else (None, None))
             assert (folder / f"App_{what}.log").is_file()
+
+
+def test_a_followed_build_begins_with_neither_list():
+    """One left there would name what an earlier build was red on."""
+    with door(ahead=("App",)) as d:
+        log = d.slice_dir / "App_follow.log"
+        for path in d.r._build_lists(log).values():
+            Path(path).write_text("old\n")
+        assert not any(Path(path).exists()
+                       for path in d.r._build_lists(log).values())
 
 
 def test_a_sibling_runs_the_commands_its_own_entry_names():

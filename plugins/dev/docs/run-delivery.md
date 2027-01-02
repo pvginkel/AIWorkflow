@@ -300,15 +300,32 @@ where one goes red. A component whose tests a `gate` ruling waives is left out.
   tests, no manifest, no component that has them), the build itself is the row, and the test-fixer
   gets its log. The listed tests count as passed here only where the runs passed as many as the
   build listed.
-- A fix, one round of the fixer per suite per round of Delivery, is gated and pushed, and its build
+- **Where one component alone ran all of those tests here, the phase's Target is that component**,
+  unless the test-fixer's verdict names another. Where two ran some it is the repo, whose gate takes
+  in what the phase changed. The evidence links the run of each component that ran some, and no other.
+  What `Go on` accepts is the repo's in either case.
+- **Which red is the same one again goes by what the build named** (`same_red.py`). Reds of the full
+  test run and of the gate are compared with one another by their suite, but most red builds are one
+  row with no component: an image that did not build and a flaky test were the same red, and PilotApp's
+  slice 108 stopped twice to say that a phase had not fixed what it was never for.
+  - The build's failed tests name it, or its failed stages where it listed no test
+    ([project-contract.md](project-contract.md) § `follow`). Two reds that share one of them are the
+    same, and what no phase was for is said beside it. A build that lists its tests and one that
+    lists none are two reds.
+  - Two that name nothing are the same, and the question says that nothing shows it.
+  - It is held so against a red phase of the full test run's or of the gate's too, and a red of
+    theirs against a build's phase.
+  - Another red has the test-fixer's round and the phase of any first red. An answer on a build's red
+    funds a phase for that build's alone.
+- A fix, one round of the fixer per red per round of Delivery, is gated and pushed, and its build
   followed. A red phase ends the round. A `blocked` never goes on here, since the build deployed
   nothing: where the listed tests pass here its words are in the operator's question, and else the
   run bails with it.
 - **A commit whose build went red is never taken as delivered** but by an `accept` ruling. A hold
   the plan gained since is none. Once nothing is left to push in its repo it is followed again, as a
   build with a red of its own: behind a phase that found nothing to change there or was added over a
-  stop, and by the resume of a stop on that build. A suite red again there after its red phase, or
-  noted, is the operator's question (`delivery_red`): nothing is left to push that would start
+  stop, and by the resume of a stop on that build. A red that comes back there after its red phase,
+  or is noted, is the operator's question (`delivery_red`): nothing is left to push that would start
   another. One that shows first in that second build goes the way of any red. A noted red of a build
   excuses nothing: a later gate that is red on it routes it.
 - **The driver has it built again** by an empty commit it pushes on top of the red one: at the
@@ -318,8 +335,9 @@ where one goes red. A component whose tests a `gate` ruling waives is left out.
   any push, so the roll of the new build is under the devlock, watched by the project's command and
   read by the checks. A build started by hand has none of the three: in the review of PilotApp's
   commands one rolled the stage under the acceptance of the slice that had taken the lease
-  meanwhile. A build of the same code has a test-fixer's round of its own, and red once more the
-  question says so.
+  meanwhile. A build of the same code has a test-fixer's round of its own. Where the same red comes
+  back in it, the question says so and recommends no third. Red on something else it is a new red,
+  and the question says that.
 
 **A fix that went into another repo goes out before the red repo is owed anything more**, also where
 that one has a commit of its own again, the docs of the fix say: no build of it is green without the

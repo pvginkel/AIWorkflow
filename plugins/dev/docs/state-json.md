@@ -183,7 +183,10 @@ run's record.
   whether its section is `appended` to the plan. Until it is, that run's later reds of the Target join it,
   and it takes a fresh id where a phase another hand added has its own. A row is what the section is written
   from: `repo`, `component`, `verb`, the `evidence` lines, the driver's measurement as `measured`, the
-  test-fixer's hand-back as `fixer`, null where none ran, and `after`, the red phases the row had before.
+  test-fixer's hand-back as `fixer`, null where none ran, and `after`, the red phases the row had before. As
+  `on` it has what a later red is held against: the `tests` its runs listed and, of a build alone, its
+  failed `stages`, empty where it listed a test. A row without `on`, an older plugin's, is held against a
+  later red by its suite.
 - `noted_reds`: a record per suite whose red the run went on over, and one more per suite, or per repo with
   a null `component`, whose build's red was noted for its card alone: `repo`, `component`; the last `sweep`
   it was red in, a number or a name; `placed`, `before_slice` or `unplaced`; `head`, where the repo that
@@ -191,7 +194,8 @@ run's record.
   its rerun, which a later gate holds a red of the suite against; and the close-out `entry` that asks for
   its card, null where none could be written.
 - `red_question`: the question a stop put on reds that no red phase and no test-fixer settled: the `sweep`,
-  a number or a name, the `commits` it ran on, and the `rows`, each `[repo, component, verb]`. The answer
+  a number or a name, the `commits` it ran on, and the `rows`, each `[repo, component, verb]`; and `build`,
+  true where it is on a build's red, whose answer holds for that `sweep` alone. The answer
   holds while those commits stand. It is on disk with the stop's own record, and gone once it is answered,
   in the same write as a red phase it funds.
 - `test_fixer_rounds`: the test-fixer's rounds on a full test run's reds and on Delivery's, which numbers
@@ -205,7 +209,9 @@ run's record.
   is one suite's round, and has also
   - from before the session the `sweep`, a number or a name, `delivery` for one of Delivery's, `r<N> gate`
     or `r<N> build`, which gives the suite a round of its own there, the `repo` and `component`, null for a
-    build that no component's tests showed red, the `tests` that run listed, and `head_before`;
+    build that no component's tests showed red, the `tests` that run listed, `head_before`, and for a
+    build's red what it is `on`, as `red_phases` has it, by which another red of that round's builds has a
+    round of its own;
   - for one that answered `blocked`, `settled`, what the driver made of it before the gate ran once more,
     with the `tree` it left;
   - once it is over what a measurement's `fixer` has, `placed`, where it put the red, `before_slice`,
@@ -330,7 +336,9 @@ run's record.
     - `older`, true on a red that the slice's last writes did not make and that is asked about, since the
       suite had its red phase;
     - a build's has `build`: its `commit`, the `dir` of what the project's command wrote, the `tests` it
-      listed, and `why` they say nothing here, null where they do;
+      listed and the failed `stages` it named, `why` the tests say nothing here, null where they do; and with
+      no component `ran`, a row per component that ran some of them here with none red: `component`,
+      `tests`, how many it counted, `log` and `duration_s`;
   - `met`, per repo another command's red on which a second look at one red ended, until the gate takes it
     up: `tree`, `cmd`, `log` and `start`, the byte its output begins at;
   - `pushes`, below, and `refused`, per repo how often in a row its push did not go out;

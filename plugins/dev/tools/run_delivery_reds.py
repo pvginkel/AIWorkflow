@@ -19,6 +19,7 @@ from failed_tests import (
     FAILED_TESTS_ENV,
     MAYBE_OLDER,
     RERUN_TESTS_CAP,
+    failed_stages_path,
     failed_tests_env,
     failed_tests_path,
     read_failed_tests,
@@ -49,9 +50,11 @@ class RedBuild:
     log: Path
     out_dir: Path
     names: list[str]                # the tests the command listed as red
+    stages: list[str]               # the stages it named as failed
     away: dict[str, str | None]     # `_held_elsewhere` of its repo
-    passed: dict | None = None      # the first run that had none of them red
-    ran: int = 0                    # the tests that such runs counted
+    # the runs that ran some of its tests and had none red: the `component`,
+    # the `tests` it counted, the `log` and `duration_s`
+    ran: list[dict] = field(default_factory=list)
     whys: list[str] = field(default_factory=list)   # what the others say
 
     def row(self, component: str | None, why: str | None = None,
@@ -62,21 +65,33 @@ class RedBuild:
                 "duration_s": 0, "delivery": self.of,
                 "build": {"commit": self.commit[:12],
                           "dir": str(self.out_dir),
-                          "tests": self.names, "why": why},
+                          "tests": self.names, "stages": self.stages,
+                          "why": why,
+                          **({} if component else {"ran": self.ran})},
                 **({"held": self.away[component]}
                    if component in self.away else {}),
                 **({"rerun": rerun} if rerun else {})}
 
+    def passes(self) -> int:
+        """The passes that the runs here counted."""
+        return sum(run["tests"] for run in self.ran)
+
+    def green(self) -> dict | None:
+        """Its `rerun` where each of its tests ran here and passed: the runs
+        counted as many passes as it listed tests."""
+        return {"outcome": "green", "log": self.ran[0]["log"],
+                "duration_s": sum(run["duration_s"] for run in self.ran)} \
+            if self.ran and self.passes() == len(self.names) else None
+
     def unshown(self) -> str:
         """Why the runs here do not say that its tests pass."""
-        listed = len(set(self.names))
+        ran, listed = self.passes(), len(self.names)
         return "; ".join(
-            ([f"the runs here counted {self.ran} passes for the "
-              f"{len(self.names)} it listed, which does not say that each ran"]
-             if self.ran > listed else
-             [f"{self.ran} of the {len(self.names)} it listed ran here, and "
-              "passed"]
-             if self.ran else []) + self.whys) \
+            ([f"the runs here counted {ran} passes for the {listed} it "
+              "listed, which does not say that each ran"]
+             if ran > listed else
+             [f"{ran} of the {listed} it listed ran here, and passed"]
+             if ran else []) + self.whys) \
             or "no run here shows that a component has them"
 
 
@@ -101,11 +116,15 @@ class RunDeliveryReds:
         nothing, or more passes than tests, as where a suite repeats one, by
         which nobody can say that each had its turn. A
         component that is green and left no list ran its suite whole, as one
-        that reads neither variable does, which is no reason either way."""
+        that reads neither variable does, which is no reason either way. Which
+        components ran some of them is the `build`'s `ran`, each with its log:
+        the red is of theirs, though it does not show here
+        (`same_red.ran_in`)."""
         log = Path(follow["log"])
         names = read_failed_tests(failed_tests_path(log, None)) or []
         why = self._build_unrun(root, names)
         build = RedBuild(root, commit, of, log, Path(follow["dir"]), names,
+                         read_failed_tests(failed_stages_path(log)) or [],
                          self._held_elsewhere(root))
         if why:
             return [build.row(None, why)]
@@ -124,8 +143,8 @@ class RunDeliveryReds:
                 rows.append(row)
         if rows:
             return rows
-        if build.passed and build.ran == len(set(names)):
-            return [build.row(None, rerun=build.passed)]
+        if green := build.green():
+            return [build.row(None, rerun=green)]
         return [build.row(None, build.unshown())]
 
     @staticmethod
@@ -177,12 +196,13 @@ class RunDeliveryReds:
             build.whys.append(f"{component}'s run {unread}")
             return None
         if not reds:
-            build.ran += max(0, sum(count["tests"] for count in _test_counts(
-                run_log, component=component, repo=root.name) or ())
-                - tests_skipped(run_log))
-            build.passed = build.passed or {
-                "outcome": "green", "log": str(run_log),
-                "duration_s": duration_s}
+            ran = sum(count["tests"] for count in _test_counts(
+                run_log, component=component, repo=root.name) or ()) \
+                - tests_skipped(run_log)
+            if ran > 0:
+                build.ran.append({"component": component, "tests": ran,
+                                  "log": str(run_log),
+                                  "duration_s": duration_s})
             return None
         mine = [test for test in names if test in reds]
         listed = failed_tests_path(build.log, component)
