@@ -403,18 +403,21 @@ def test_an_entrys_fate_is_fixed_carded_or_closed_and_the_report_counts_them():
               _struck("deferred to t9 by Pilot"),
               _struck("carded as P-12", did="carded as P-12"),
               _struck("done by pvginkel: carded on Operator Action ANS-276",
-                      did="carded on Operator Action ANS-276")]
+                      did="carded on Operator Action ANS-276"),
+              _struck("started as the Pilot project https://pilot.example/projects/draft-7",
+                      did="started as the Pilot project https://pilot.example/projects/draft-7")]
     closed = [_struck("closed with the report, 2026-11-02"),
               _struck("closed by the operator (they carded it themselves)",
                       did="closed by the operator (they carded it themselves)"),
               _struck("closed, P-222 already carrying it", did="closed, P-222 already carrying it"),
+              _struck("closed: no Pilot project for this", did="closed: no Pilot project for this"),
               _struck("struck: a duplicate of B1")]
     for want, entries in (("fixed", fixed), ("carded", carded), ("closed", closed)):
         for entry in entries:
             assert close_out_rulings.entry_fate(entry) == want, entry
     every = fixed + carded + closed
     assert close_out_rulings.fates({"entries": every}) == {
-        "entries": 11, "fixed": 3, "carded": 4, "closed": 4}
+        "entries": 13, "fixed": 3, "carded": 5, "closed": 5}
     # a live entry in a report not closed: no fate is told yet
     assert close_out_rulings.fates({"entries": [*every, {"strike": None}]}) is None
     assert close_out_rulings.fates({"entries": [], "closed": {"date": "2026-11-02"}}) == {

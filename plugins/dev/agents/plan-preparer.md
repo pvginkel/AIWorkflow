@@ -170,7 +170,9 @@ rendering, registering, the operator's answers, the plan loop — is the stage's
    worth no card, or the slice already filed that holds it, by its number and title. A matter
    worth a card is no line of the opening but an ask, a `decision` whose `--proposal` is the
    card (`card: <what it would say>`), which the continuation files on Agree: a line with no
-   block is the operator's last sight of it. No `--context`: the title says the slice, and the
+   block is the operator's last sight of it. An urgent fault outside the slice and its repositories
+   has options in the proposal's place (`${CLAUDE_PLUGIN_ROOT}/docs/pilot.md` § An urgent fault
+   outside the slice). No `--context`: the title says the slice, and the
    evidence is `grounding.md`'s. Then one `append` per ask:
    a decision with its live options and `--recommend`, what it optimises for and the card it
    serves named in its prose; one with a single course, a repository or the arch design first,

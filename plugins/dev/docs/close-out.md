@@ -355,22 +355,24 @@ An improvement takes the first of these that fits:
 - **An entry without labels** — a report written before the labels existed — has no route. It
   waits, in a section of its own, until it is labelled.
 
-**A card request** is an entry that comes to the operator with a card asked for: by the table
-where the fix lives elsewhere (row 5), by the wrap-up where a likely problem is more than it
-can fix responsibly (row 8, `propose --card`), by its author where it would otherwise be closed
-(a `card:` proposal, which the wrap-up vets and marks with `propose --card`). `note --left`
-refuses an entry the wrap-up marked a card request: it would replace the mark, and the
-entry, its proposal no longer opening `card:`, would close. Its section is the card — the
-heading what the card would say, the body the card's text with its `Consequence:` and
-`Provenance:` lines — and its proposal the line Agree files it on; the continuation files the
-section. At the run's end, before the operator reads it, the run-slice session looks the request up
-in the tracker, and its section names the card that holds the fault or ruled the other way, or says
-that there is none (`/dev:run-slice` § The close-out). Nothing is filed before the operator's word:
-their Agree, or their `fix now` on an entry the fixes pass could not land. **A request for the
-operator's word** is the wrap-up's for an edit it would make but a rule of the project reserves
-for them (`propose --word`): it comes to them whatever the table's route, the entry restated as
-the exact edit and the rule, its proposal the line their assent makes it on, so that their
-assent is the ruling: a `fix now`, which the fixes pass makes.
+**A card request** is an entry that comes to the operator with a card asked for: by the table where
+the fix lives elsewhere (row 5), by the wrap-up where a likely problem is more than it can fix
+responsibly (row 8, `propose --card`), by its author where it would otherwise be closed (a `card:`
+proposal, which the wrap-up vets and marks with `propose --card`). `note --left` refuses an entry
+the wrap-up marked a card request: it would replace the mark, and the entry, its proposal no longer
+opening `card:`, would close. Its section is the card — the heading what the card would say, the
+body the card's text with its `Consequence:` and `Provenance:` lines — and its proposal the line
+Agree files it on; the continuation files the section. One for an urgent fault outside the slice
+and its repositories becomes a decision, whose options offer a Pilot project beside the card
+([pilot.md](pilot.md#an-urgent-fault-outside-the-slice)). At the run's end, before the operator
+reads it, the run-slice session looks the request up in the tracker, and its section names the card
+that holds the fault or ruled the other way, or says that there is none (`/dev:run-slice` § The
+close-out). Nothing is filed before the operator's word: their Agree, `Card it` picked, or their
+`fix now` on an entry the fixes pass could not land. **A request for the operator's word** is the
+wrap-up's for an edit it would make but a rule of the project reserves for them (`propose --word`):
+it comes to them whatever the table's route, the entry restated as the exact edit and the rule, its
+proposal the line their assent makes it on, so that their assent is the ruling: a `fix now`, which
+the fixes pass makes.
 
 ## The document and the record
 
@@ -436,7 +438,7 @@ only what the role wrote ([run-loop.md](run-loop.md) § Protocol invariants).
 - **the run-slice session**, on an answer to a stop — the note that clears an entry on the
   operator's word, or the strike of one that is done or settled (`/dev:run-slice` § The
   continuation); and at the run's end, before its render, what the tracker holds on each card asked
-  for, in the entry's section and its proposal (§ The close-out there).
+  for, in the entry's section and its proposal or options (§ The close-out there).
 - **the run's continuation** — what Pilot's answers say, what the fixes pass makes, what it did
   on them, and the close ([below](#the-continuation)).
 - **the driver** — deterministic entries, each once whatever stops the run, below.
@@ -612,15 +614,18 @@ there is one), which closes the entry, and closes the report.
   produces.
 - **A word of assent is a ruling for the proposal** — "agreed", "ok", "do it": carry out the
   proposal as it stands, and what you record as done names it.
-- **`card [project]`** — one tracker card per entry, parented to the brief's ticket, in the
-  named project, else this one: the card is the section the operator agreed to, as
-  `close_out.py show <id> --card` prints it — its first line the title, the rest the body —
-  then the report's path. Entries that are one
-  fix are one card. Actions the operator wants carded go together, on one card in their action
-  queue: a list they work from, not a card each.
-- **A proposal that opens `Comment on <id>`** — that card holds the fault already, so no new one is
-  filed: what `show <id> --card` prints of the entry goes onto it as a comment, then the report's
-  path. What you record says `commented on card <id>`.
+- **`card [project]`** — one tracker card per entry, in the named project, else this one, its
+  parent as [pilot.md](pilot.md#cards) § Cards has it: the card is the section the operator agreed
+  to, as `close_out.py show <id> --card` prints it — its first line the title, the rest the body —
+  then the report's path. Entries that are one fix are one card. Actions the operator wants carded
+  go together, on one card in their action queue: a list they work from, not a card each.
+- **A proposal, or an option picked, that opens `Comment on <id>`** — that card holds the fault
+  already, so no new one is filed: what `show <id> --card` prints of the entry goes onto it as a
+  comment, then the report's path. What you record says `commented on card <id>`.
+- **`Start a project`**, or **`Start an unattended project`** — picked for an urgent fault outside the
+  slice: started and recorded before anything else is carried out, the fixes pass included, as
+  [pilot.md](pilot.md#an-urgent-fault-outside-the-slice) says. The section its brief holds is what
+  `show <id> --card` prints, and its evidence opens on the report.
 - **`fix now`** — marked here, made by the run's fixes pass. Which rulings are one is yours to
   read: an assent to a proposal that opens `fix now:`, a decision's option picked whose line opens
   `Fix now:`, an assent to a request for the operator's word, whose section writes the edit out,

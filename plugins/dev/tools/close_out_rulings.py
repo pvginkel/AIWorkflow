@@ -251,10 +251,12 @@ def _rerule(entry: dict, did: str, commit: str | None, day: str,
 
 # What became of each entry of a closed report, as the run records count
 # it (`runner-state.md` § The run records has the mapping): a strike's
-# reason that hands the entry on, a card named in what was done.
+# reason that hands the entry on, a card or a Pilot project named in what
+# was done.
 HANDED_ON = ("folded into", "deferred to")
 _CARD_ID_RE = re.compile(r"\b[A-Z][A-Z0-9]*-\d+\b")
 _CARDED_RE = re.compile(r"\bcard(?:ed)?\b", re.IGNORECASE)
+_PROJECT_RE = re.compile(r"\bPilot project https?://\S")
 
 
 def entry_fate(entry: dict) -> str:
@@ -262,8 +264,8 @@ def entry_fate(entry: dict) -> str:
     that holds: carded where its strike hands it on — folded into another
     slice, deferred to Pilot's work; fixed where its strike names a commit,
     a change landed for it; carded where what was done on it, or its
-    strike's reason, names a card id and the word card; else closed, with
-    no change."""
+    strike's reason, names a card id and the word card, or the link of a
+    Pilot project; else closed, with no change."""
     strike = entry.get("strike") or {}
     reason = strike.get("reason") or ""
     if reason.startswith(HANDED_ON):
@@ -271,8 +273,8 @@ def entry_fate(entry: dict) -> str:
     if strike.get("commit"):
         return "fixed"
     did = (entry.get("ruling") or {}).get("did") or ""
-    if any(_CARDED_RE.search(text) and _CARD_ID_RE.search(text)
-           for text in (did, reason)):
+    if any((_CARDED_RE.search(text) and _CARD_ID_RE.search(text))
+           or _PROJECT_RE.search(text) for text in (did, reason)):
         return "carded"
     return "closed"
 

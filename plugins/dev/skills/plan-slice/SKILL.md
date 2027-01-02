@@ -226,8 +226,10 @@ By what the document asked:
     ruled lands as its ordering constraint too;
   - a repository to create, ruled so, is created now, as
     [below](#a-repository-the-slice-creates);
-  - a card, a `card:` proposal agreed, is filed now, parented to the brief's ticket (pilot.md
-    § Cards), its text the ask's section as the document showed it;
+  - a card, a `card:` proposal agreed or `Card it` picked, is filed now, its parent as pilot.md
+    § Cards has it, its text the ask's section as the document showed it;
+  - a project picked for an urgent fault is started first of all, as pilot.md § An urgent fault
+    outside the slice says;
   - a slice split, or an item kicked back, gets its folders from the allocator under
     `/dev:triage`'s conventions, and an adjacent slice pulled in is absorbed as the preparer
     absorbs a card;

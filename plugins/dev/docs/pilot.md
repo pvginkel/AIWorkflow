@@ -246,8 +246,8 @@ The start's message is the work item's brief, which Pilot's brain writes and Pil
 
 The skill reads the slice from the first line, the ticket and the step from the brief, and the
 spec repo from the cwd's `.aiworkflowrc`, as everywhere else. A brief without a ticket files no
-parented card, and the document whose answers would file one says so; one without a plan task
-leaves `step` out.
+parented card, and the document whose answers would file a card that gets a parent (§ Cards) says
+so; one without a plan task leaves `step` out.
 The grants bind the session as they bind any work item, and the handbook's standing preferences
 are applied in every ask.
 
@@ -291,11 +291,11 @@ Its first message is Pilot's, verbatim: "Your documents were answered and writte
 follows: "Could not be read: <path>, <path>."
 
 The skill reads each answered document back into its store (`asks.py absorb`, the close-out's
-through `close_out.py`), acts on every ruling as the stage says, into `plan.md`, a card, a fold,
-a fix, a strike or a slice folder, and goes on with the stage. Each answered document is committed
-by name as Pilot wrote it back, in the commit that lands its rulings, beside its store: it is the
-record of what the operator answered, and a stage's next launch finds the slice folder clean.
-Three readings are fixed:
+through `close_out.py`), acts on every ruling as the stage says, into `plan.md`, a card, a Pilot
+project, a fold, a fix, a strike or a slice folder, and goes on with the stage. Each answered
+document is committed by name as Pilot wrote it back, in the commit that lands its rulings, beside
+its store: it is the record of what the operator answered, and a stage's next launch finds the
+slice folder clean. Three readings are fixed:
 
 - **The operator's words travel verbatim.** `answer` and `note` are quoted wherever the ruling is
   restated, never paraphrased or completed.
@@ -413,12 +413,72 @@ with that its tree is as it left it. Each file stays until a turn ends with its 
 
 The tracker is spoken of in the workflow's vocabulary
 ([project-contract.md](project-contract.md) §3), which the host convention realises; the skill
-loads that convention before its first tracker call. Every card a stage files, a slice card or a
-card a ruling asks for, is parented to the brief's ticket. The slice card's moves are the
+loads that convention before its first tracker call. The slice card's moves are the
 skills': planned at planning's end, in progress at the run's start, delivered once the run is
 complete, and done by the run's continuation once it has carried out the close-out's answers, which are the
 operator's review of the slice. `/dev:refactor` files its slice's card planned, since that slice
 has no triage and no planning.
+
+**The parent.** The slice card is parented to the brief's ticket, and so is a card for work that
+belongs to the slice or lies in one of its repositories. A card for anything else the stage came
+across, such as an infrastructure fault filed in another project, gets no parent: under the ticket
+it would count as work of a project that it has nothing to do with.
+
+- **Work belongs to the slice** where the slice asked for it or waits on it, wherever it is done: a
+  requirement that its plan cut, an act that settles one of its criteria.
+- **Its repositories** are those that [close-out.md](close-out.md#the-routes) counts as touched. In
+  planning, which has no run record yet, they are the spec repo, those the requirements ask for work
+  in and those a phase targets.
+
+## An urgent fault outside the slice
+
+A fault that is neither the slice's work nor in one of its repositories (§ Cards) is not solved here.
+It is put as an ask of its own, which offers a card. **Where it is urgent, the ask also offers a new
+Pilot project for it.** A card waits until its own project comes to it, and whoever filed it has no
+say in when. A project keeps that say with the operator.
+
+- **Urgent** is a fault that should not wait that long: something is down, or data is being lost or
+  exposed. Priority decides, never the size of the fix. The section says in its first lines why it is
+  urgent.
+- **The block** is a `decision` with these options, each with its line:
+
+  | option | its line says |
+  |---|---|
+  | `Start a project` | Pilot drafts it with the operator, and nothing runs until they create it |
+  | `Start an unattended project` | Pilot creates it, does the work and finishes it, and asks them only what it needs to |
+  | `Card it` | the project it is filed in, and that it waits for that project to come to it |
+  | `No` | nothing |
+
+  The unattended project is recommended where the fix is small and straightforward, else the one the
+  operator defines with Pilot.
+- **An open card that holds the fault makes it no less urgent.** `Comment on <id>` then stands in the
+  place of `Card it`. Where `list_projects` shows a project that has the fault, the section names it,
+  and no second one is offered.
+- **Where no project can be started**, without Pilot (§ Without Pilot) or with no `start_project` of
+  the `pilot-projects` server among the session's tools, the ask offers the card alone, and still says
+  why the fault is urgent.
+
+**The stage's continuation starts the project that was picked**, before it carries out any other
+answer. Nobody else starts one, and no card is filed beside it. The continuation loads the skill
+`kubecoder:pilot-usage` before the first call, and looks through `list_projects` again: a turn that
+was cut off may have started the project already, and that one is then recorded. Otherwise it calls
+`start_project` once:
+
+- `title` is the ask's heading, and `unattended` what the option says. `autopilot` is left off, since
+  nobody was asked about it.
+- `for` is the person whose answer it was, the block's `by`. An answer `by: agent` is Pilot's and
+  names nobody: then it is the first member that `get_project` lists of the brief's project.
+- `brief` is written for a reader who has neither this session nor its environment. It holds the
+  ask's section as the operator read it; their answer and its note verbatim, or Pilot's marked as
+  Pilot's (§ The continuation); the card that holds the fault, where one does; and where the evidence
+  stands, each file by its repository, its path and a commit that is on origin.
+
+**The project's link is recorded**, the `url` the call answers, where a card's id would stand:
+`started as the Pilot project <url>`.
+
+**A start that is refused** because Pilot is updating is tried again in the same turn. Any other
+refusal, or a tool that is gone by then, makes the answer one that cannot be carried out as given
+(§ The continuation): the new document quotes the refusal and offers what is left, the card among it.
 
 ## Without Pilot
 

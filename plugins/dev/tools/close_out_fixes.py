@@ -298,9 +298,8 @@ def fixes_card(slice_dir: Path | str, eid: str, reason: str,
     card is an agreed section of a workflow document, filed verbatim at the
     length it has: until 0.10.148 it was cut to 200 words, and PilotApp slice
     059's cut took its entry's whole body. The ruling stays as it stands,
-    without a `did`, for the continuation to file the card under the slice's
-    ticket and record that. A strike the wrap-up wrote on it in the pass is
-    taken back."""
+    without a `did`, for the continuation to file the card and record that.
+    A strike the wrap-up wrote on it in the pass is taken back."""
     day = _date(date)
     said = _collapse(FIXES_CARD_LINE.format(reason=_collapse(reason).rstrip(".")
                                             or "an unknown failure")) + "."

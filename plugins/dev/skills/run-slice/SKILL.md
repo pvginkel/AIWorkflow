@@ -352,11 +352,19 @@ At exit 0, in this order:
      other place it is the plain `propose`, since `--card` takes off what the place says, that nobody
      looked at the entry or that it is held for a slice. Sign both verbs `--by run-slice`, and list
      again at the end.
-   - **Without the tracker**, or where it fails, change nothing, and have the next step say so.
+   - **An urgent fault outside the slice and its repositories is offered as a Pilot project too**, as
+     pilot.md § An urgent fault outside the slice says, where it is still urgent as you read it now.
+     Once its section stands: `close_out.py relabel <slice> <id> --by run-slice --kind decision --note
+     "<why it is urgent>"`, then `close_out.py amend <slice> <id> --amended-by run-slice --note
+     "<the same>" --proposal "" --option "<label>" "<its line>" … --recommend "<label>"`. A decision
+     comes to the operator by itself, so it needs no `--card`. Where nobody had looked at the entry,
+     its section has to say so in words.
+   - **Without the tracker**, or where it fails, leave the look-up out, and have the next step say so.
+     An urgent fault is offered as a project all the same.
 4. `close_out.py render <slice> --step <task>` — the report once more, its title the plan's
-   one-liner, which says the slice as it was planned. A `--context` says what holds for every card
-   the report asks for: with no ticket in the brief, that they are filed without a parent; where step
-   3 had no tracker, that none was looked up, and why.
+   one-liner, which says the slice as it was planned. A `--context` says what holds for the cards the
+   report asks for: with no ticket in the brief, that those pilot.md § Cards gives a parent are filed
+   without one; where step 3 had no tracker, that none was looked up, and why.
 5. Commit the folder by name — `state.json`, `debrief.json`, `log.txt`, `close-out.json`,
    `close-out.md`,
    `close-out-record.md`, `asks/` — dropping only a stale `bailout.json`.
@@ -373,7 +381,8 @@ which lists the step and starts it.
 
 1. Read the answers in and mark the fixes, as close-out.md § The continuation says:
    `close_out.py absorb`, then `fix-now` on each ruling that is a `fix now`, and nothing else
-   carried out yet. A document the close-out's continuation registered is read back with
+   carried out yet but a project picked for an urgent fault, which is started and recorded before
+   the pass. A document the close-out's continuation registered is read back with
    `asks.py absorb <document>` instead, and a `fix now` answered there, by the operator or by Pilot,
    is marked on each entry it rules (`fix-now --word`).
 2. With any marked, launch the fixes pass, `run_loop.py fixes <slice> --detach --spec-push`, and

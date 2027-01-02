@@ -23,8 +23,10 @@ by section:
   ask, under `/dev:writing`.
 - A finding outside the document's own project, such as a dead login in another system noticed
   in passing, is an ask of its own: a section whose heading names the finding and the project it
-  belongs to, its `decision` block offering `Card it` and `No`. Pilot's pass routes blocks only,
-  so a finding left as a sentence in another ask's prose reaches nobody.
+  belongs to, its `decision` block offering `Card it` and `No`. Where it is urgent, the block also
+  offers a Pilot project for it, by `${CLAUDE_PLUGIN_ROOT}/docs/pilot.md` § An urgent fault outside
+  the slice, which a work item that is no stage follows too. Pilot's pass routes blocks only, so a
+  finding left as a sentence in another ask's prose reaches nobody.
 - The context the asks share goes before the first ask's heading.
 - No heading inside an ask: its sub-structure is run-in heads (`**Cost.** …`) and lists.
 - The heading names the ask in one line (`/dev:writing`). Once Pilot has answered or deferred the block, the

@@ -509,10 +509,10 @@ in three places, and replaced them rather than port them (the plan's § 2, in
   defers it there. The workflow keeps nothing to revive a deferred entry.
 - **Who carries the answers out.** The close-out skill, its card and the `Disposition:` lines
   went in 0.10.8. Pilot writes the answers back into `close-out.md`, `close_out.py absorb` reads
-  them into the store, and the run's continuation files the cards a ruling asks for, parented to
-  the brief's ticket, folds, fixes now where the project allows it, strikes the rest, and moves
-  the slice card to done. The operator's words travel verbatim, and an answer Pilot gave in their
-  place is marked as Pilot's ([`pilot.md`](../../plugins/dev/docs/pilot.md) § The continuation).
+  them into the store, and the run's continuation files the cards a ruling asks for, folds, fixes
+  now where the project allows it, strikes the rest, and moves the slice card to done. The
+  operator's words travel verbatim, and an answer Pilot gave in their place is marked as Pilot's
+  ([`pilot.md`](../../plugins/dev/docs/pilot.md) § The continuation).
 - **The wrap-up vets what comes to the operator.** It checks that each such entry's claim still
   holds, gives a proposal where its author gave none, and makes sure the proposal has a vehicle
   once the run is over: never a phase of this run, never a slice already planned or shipped.

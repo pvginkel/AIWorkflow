@@ -135,8 +135,8 @@ true, what changes.
 **What you noticed outside the work is an ask too.** A worker's note that another system's
 backup login was dead sat as one sentence in a document the operator was reading for another
 decision, and was carded only later, by chance. A finding outside the document's own project is
-put as its own ask, whether to card it and in which project (`/dev:document-format` has its
-section and block), never as an aside.
+put as its own ask, what is to become of it and in which project (`/dev:document-format` has its
+section, its block and what the block offers), never as an aside.
 
 **A card request is a line and a card.** Card requests are never read: "especially in the Card
 request ones. I never read those." The ask is one line — what the card would say, and why it is

@@ -188,6 +188,20 @@ one, the ruling is rewritten to the new decision, never kept beside it with an e
   comment on that card. Where a card ruled the other way, the section says so. The project it names is one the
   tracker has. The wrap-up still gets no tracker." The ground: PilotApp slice 055's report asked for a card
   that slice 054's had already led to, and for a bigger volume, which another card had ruled out.
+- **A card for something outside the slice and its repositories gets no parent, and where such a fault is
+  urgent a Pilot project is offered for it** (2027-01-01). The parent, as the Fieldnotes reconciler proposed
+  it: "docs/pilot.md § Cards parents to the brief's ticket the slice card and the cards for work that belongs
+  to the slice or its repositories. A card for something outside them that the stage came across, such as an
+  infrastructure fault filed in another project, gets no parent." The ground: a planning found production's
+  Elasticsearch down, and the card for it became a subtask of an epic that it had nothing to do with. The
+  operator added the project, and ruled when it is offered: "I'm not too interested in whether or not it's a
+  large project. It's more about priority for me. If we're, rightly, saying that such a thing should not be
+  solved in the project, but it is urgent, then offer the project. This is only about our ability to action
+  something. If it becomes a card, we (the agent in that project) loose control over when it's actioned. If it
+  creates a project, we have keep control. (Well, unless the operator refuses the project. If it's a small and
+  straight forward thing, an unattended project would be fine. Maybe do offer this as a choice?)" That the
+  stage recommends the unattended project where the fix is small and straightforward is Pilot's reading of
+  their last two sentences, not their words.
 - **Cross-session messaging in headless sessions is kc's switch**, off by default
   (`crossSessionInbound: refuse` + deny `ListAgents` only; `SendMessage` kept for a session's own
   sub-agents). The plugin passes nothing — no agent-frontmatter `disallowedTools`, no kc

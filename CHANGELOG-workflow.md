@@ -4,6 +4,30 @@ Notable changes to the `dev` slice-workflow plugin, newest first. Entries below 
 are retained as history — they document the template-era workflow this plugin supersedes (when the
 workflow was copy-and-fill templates rather than an installed plugin).
 
+## 2027-01-02 — A card for something outside the slice gets no parent, and an urgent fault there is offered as a Pilot project (v0.11.16, AIWF-442)
+
+Every card that a stage filed went under the ticket in its brief. A planning found production's Elasticsearch
+down on 2026-12-23, and the card for it became a subtask of the PilotApp v1.1 epic, which then counted work
+that was not its own. And a card was all a stage could offer for such a fault, however urgent, so when it was
+dealt with was up to the project that got the card. The operator ruled both changes on 2027-01-01.
+
+- **A card gets the ticket as its parent only where its work belongs to the slice or lies in one of the
+  slice's repositories.** The slice card always does. Any other card gets no parent.
+- **Where a fault outside the slice is urgent, the ask about it also offers a new Pilot project,** one that
+  the operator defines with Pilot or an unattended one, beside the card and `No`. Priority decides, never
+  size, and the section says why the fault is urgent.
+- **The unattended project is recommended where the fix is small and straightforward.**
+- **The stage starts the project that the operator picks,** before it carries out any other answer, the
+  fixes pass included. It records the project's link and files no card beside it.
+- **In the close-out such an entry is a decision with options,** where a card request has one proposal. The
+  run records count an entry that became a project as `carded`.
+- **A fault that is not urgent is asked about as before,** and so is every fault where no project can be
+  started, as without Pilot.
+
+**What a project changes:** nothing.
+
+`pilot.md` § Cards has the parent, and § An urgent fault outside the slice has the project.
+
 ## 2027-01-02 — A card asked for in the close-out is looked up in the tracker first (v0.11.15, AIWF-439)
 
 The wrap-up asks for cards and has no tracker, by design, and nothing after it looked. So whoever answered the

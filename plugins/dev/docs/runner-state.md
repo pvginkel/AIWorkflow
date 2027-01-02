@@ -54,7 +54,8 @@ Every environment shares the home, so the folder holds every project's slices:
   to` (Pilot's `deferred`); **fixed** where its strike names a commit, a change landed for it —
   the wrap-up's, the fixes pass's (`rule --commit` puts the commit on the strike)
   or a ruling carried out in a commit; **carded** where the ruling's `did`, or the strike's reason,
-  holds the word card and a card id (`carded as P-12`), as the continuation records a filed card;
+  holds the word card and a card id (`carded as P-12`), as the continuation records a filed card, or
+  the link of a Pilot project (`started as the Pilot project https://…`), as it records one it started;
   **closed** otherwise, with no change: left by the wrap-up, ruled closed, struck as a duplicate,
   closed with the report. `entries` counts them all. A report not closed that still has a live
   entry tells no fates.
